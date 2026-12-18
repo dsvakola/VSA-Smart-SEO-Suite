@@ -102,7 +102,10 @@ final class ContentAiModule implements ModuleInterface {
 					array( 'status' => 400 )
 				);
 			}
-			$model    = '' !== trim( (string) $cfg['gemini_model'] ) ? trim( (string) $cfg['gemini_model'] ) : 'gemini-2.5-flash';
+			$model = '' !== trim( (string) $cfg['gemini_model'] ) ? trim( (string) $cfg['gemini_model'] ) : 'gemini-3.5-flash-lite';
+			if ( 'gemini-2.5-flash' === $model ) {
+				$model = 'gemini-3.5-flash-lite';
+			}
 			$endpoint = sprintf(
 				// phpcs:ignore PluginCheck.CodeAnalysis.AIProvider.DirectIntegration -- Opt-in BYOK Gemini integration supporting WP 6.2+ without external provider plugins.
 				'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s',

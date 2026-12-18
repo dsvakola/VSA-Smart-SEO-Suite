@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -66,6 +66,9 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.0.2 =
+* Updated default Google Gemini model to `gemini-3.5-flash-lite` (with automatic migration from `gemini-2.5-flash`) for new Gemini API keys.
 
 = 1.0.1 =
 * Applied custom Option 1 plugin icon and updated WordPress.org branding assets.

@@ -122,7 +122,7 @@ final class Settings {
 		return array(
 			'ai_provider'       => 'gemini',
 			'gemini_api_key'    => '',
-			'gemini_model'      => 'gemini-2.5-flash',
+			'gemini_model'      => 'gemini-3.5-flash-lite',
 			'openai_api_key'    => '',
 			'openai_model'      => 'gpt-4o-mini',
 			'gsc_client_id'     => '',
@@ -194,7 +194,11 @@ final class Settings {
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}
-		return wp_parse_args( $saved, self::get_default_integrations() );
+		$merged = wp_parse_args( $saved, self::get_default_integrations() );
+		if ( isset( $merged['gemini_model'] ) && 'gemini-2.5-flash' === trim( (string) $merged['gemini_model'] ) ) {
+			$merged['gemini_model'] = 'gemini-3.5-flash-lite';
+		}
+		return $merged;
 	}
 
 	/**

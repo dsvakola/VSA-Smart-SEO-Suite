@@ -3,7 +3,7 @@
  * Plugin Name:       VSA Smart SEO Suite
  * Plugin URI:        https://github.com/dsvakola/VSA-Smart-SEO-Suite
  * Description:       100% free, modular WordPress SEO suite with live Gutenberg & Classic analyzer, unlimited keywords, JSON-LD Schema, XML sitemaps, IndexNow, redirects, 404 monitor, and optional BYOK AI & GSC.
- * Version:           1.0.1
+ * Version:           1.0.2
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Prof. Dattaraj S. Vidyasagar, Prof. Yash Vidyasagar
@@ -17,7 +17,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'VSA_SEO_VERSION', '1.0.1' );
+define( 'VSA_SEO_VERSION', '1.0.2' );
 define( 'VSA_SEO_DB_VERSION', '1.0.0' );
 define( 'VSA_SEO_MIN_PHP', '7.4' );
 define( 'VSA_SEO_MIN_WP', '6.2' );

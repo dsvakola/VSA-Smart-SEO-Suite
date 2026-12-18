@@ -1603,7 +1603,7 @@
 						])
 					]),
 					textField('integrations', 'gemini_api_key', 'Gemini API Key', 'Masked when saved. Clear and enter a new value to replace.', 'password'),
-					textField('integrations', 'gemini_model', 'Gemini Model', 'Default: gemini-2.5-flash'),
+					textField('integrations', 'gemini_model', 'Gemini Model', 'Default: gemini-3.5-flash-lite'),
 					textField('integrations', 'openai_api_key', 'OpenAI API Key', 'Masked when saved. Clear and enter a new value to replace.', 'password'),
 					textField('integrations', 'openai_model', 'OpenAI Model', 'Default: gpt-4o-mini')
 				]),
