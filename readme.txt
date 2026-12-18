@@ -1,0 +1,77 @@
+=== VSA Smart SEO Suite ===
+Contributors: dsvakola
+Tags: seo, schema, sitemap, redirects, indexnow
+Requires at least: 6.2
+Tested up to: 7.2
+Requires PHP: 7.4
+Stable tag: 1.0.1
+License: GPLv3 or later
+License URI: https://www.gnu.org/licenses/gpl-3.0.html
+
+100% free, modular SEO suite with live on-page analyzer, unlimited keywords, JSON-LD schema, XML sitemaps, IndexNow, redirects, and 404 monitor.
+
+== Description ==
+
+**VSA Smart SEO Suite** is a complete, 100% free WordPress SEO plugin developed by **Prof. Dattaraj S. Vidyasagar** and **Prof. Yash Vidyasagar** for **Vidyasagar Academy** ([https://vsa.edu.in/](https://vsa.edu.in/)).
+
+Every feature is unlocked out of the box with zero paid subscriptions, zero feature paywalls, and zero upgrade nags.
+
+= Core Features (Modular — Toggle Only What You Need) =
+
+* **Live On-Page SEO & Readability Analyzer (0-100 Score):** Works in both the Gutenberg Block Editor (React sidebar + live toolbar score badge) and Classic Editor / Elementor metabox, with unlimited focus keywords and Pillar Content support.
+* **Dynamic Titles, Meta, Canonical & Social Cards:** Global templates with dynamic variables, robots meta control, Open Graph, and Twitter/X Cards with live SERP preview.
+* **Connected JSON-LD Schema Graph:** Article, BlogPosting, Course, Product (WooCommerce integration), FAQPage, HowTo, LocalBusiness, Organization, VideoObject, and BreadcrumbList.
+* **XML Sitemaps & IndexNow:** Styled XML sitemaps for posts, pages, custom post types, taxonomies, images, news, and video, plus instant IndexNow submission.
+* **Redirections & Auto-Pruned 404 Monitor:** 301/302/307/410/451 redirects, regex matching, automatic slug-change redirects, and lightweight aggregated 404 logging designed for shared hosting.
+* **Image SEO, Breadcrumbs & Link Counter:** Non-destructive alt/title fallback templates, `[vsa_seo_breadcrumbs]` shortcode, and internal link counting & suggestions.
+* **Setup Wizard & One-Click Importer:** Migrate titles, descriptions, focus keywords, canonicals, and redirects safely in batches.
+* **Optional BYOK Content AI & Google Search Console:** Bring your own Google Gemini or OpenAI API key, and optionally connect your own Google Cloud OAuth Client ID & Secret for Search Console metrics.
+
+= Support =
+
+For help and feedback, contact `softinquiry@vsa.edu.in` or visit [https://vsa.edu.in/](https://vsa.edu.in/).
+
+== External services ==
+
+All external integrations in VSA Smart SEO Suite are **strictly optional (opt-in)** and disabled by default. No external request is ever sent unless you explicitly enable and configure the corresponding feature:
+
+1. **IndexNow (`https://api.indexnow.org/indexnow`)**
+   * When enabled in Instant Indexing, newly published or updated post URLs (along with your auto-generated IndexNow verification key) are submitted to IndexNow to notify participating search engines.
+   * Terms & Privacy: [https://www.indexnow.org/terms](https://www.indexnow.org/terms)
+
+2. **Google Gemini API (`https://generativelanguage.googleapis.com/`) — Optional BYOK**
+   * Only used when you enter your own Google Gemini API key and click an AI suggestion button in the editor. Sends the post title, excerpt/content snippet, and focus keyword you choose to generate SEO title, meta description, FAQ, or outline suggestions.
+   * Terms & Privacy: [https://ai.google.dev/gemini-api/terms](https://ai.google.dev/gemini-api/terms)
+
+3. **OpenAI API (`https://api.openai.com/`) — Optional BYOK**
+   * Only used when you select OpenAI, enter your own OpenAI API key, and click an AI suggestion button in the editor.
+   * Terms & Privacy: [https://openai.com/policies/terms-of-use](https://openai.com/policies/terms-of-use)
+
+4. **Google Search Console API (`https://www.googleapis.com/webmasters/v3/` & `https://oauth2.googleapis.com/`) — Optional BYO OAuth**
+   * Only used when you configure your own Google Cloud OAuth 2.0 Client ID and Secret and authorize your site to view clicks, impressions, CTR, and average position inside the WordPress dashboard.
+   * Terms & Privacy: [https://policies.google.com/privacy](https://policies.google.com/privacy)
+
+== Installation ==
+
+1. Upload the `vsa-smart-seo-suite` folder to `/wp-content/plugins/` or install via the WordPress Plugins screen.
+2. Activate **VSA Smart SEO Suite** through the **Plugins** menu in WordPress.
+3. Open **VSA Smart SEO** in the admin menu to enable or disable modules, run the Setup Wizard, or import settings.
+
+== Frequently Asked Questions ==
+
+= Is any feature locked behind a paid plan? =
+No. Every module and feature is 100% free and unlocked with zero upsells or upgrade banners.
+
+= Does it work on shared hosting? =
+Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
+
+== Changelog ==
+
+= 1.0.1 =
+* Applied custom Option 1 plugin icon and updated WordPress.org branding assets.
+* Fixed Gutenberg toolbar pill wrapping and React inline style props inside PluginSidebar.
+* Fixed blank-post SEO score starting at 0/100 and ensured Robots "Index" checkbox defaults to checked on new posts.
+* Added beginner step-by-step guides, API key setup links, Copy Redirect URI button, and Test AI Key check in Content AI & GSC (BYOK).
+
+= 1.0.0 =
+* Initial release of VSA Smart SEO Suite core framework, modular settings dashboard, database schema, and role manager.

@@ -1,0 +1,99 @@
+<?php
+/**
+ * Database schema installer and migrator.
+ *
+ * @package VSA\SmartSeoSuite\Database
+ */
+
+namespace VSA\SmartSeoSuite\Database;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Class Installer
+ */
+final class Installer {
+
+	/**
+	 * Option name storing current schema version.
+	 */
+	public const OPTION_DB_VERSION = 'vsa_seo_db_version';
+
+	/**
+	 * Ensures custom tables are installed and up to date.
+	 *
+	 * @return void
+	 */
+	public static function maybe_install() {
+		$installed = get_option( self::OPTION_DB_VERSION, '' );
+		if ( VSA_SEO_DB_VERSION !== $installed ) {
+			self::install();
+		}
+	}
+
+	/**
+	 * Creates or updates custom database tables via dbDelta().
+	 *
+	 * @return void
+	 */
+	public static function install() {
+		global $wpdb;
+
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		$charset_collate = $wpdb->get_charset_collate();
+		$table_redirects = $wpdb->prefix . 'vsa_seo_redirects';
+		$table_404       = $wpdb->prefix . 'vsa_seo_404_logs';
+		$table_links     = $wpdb->prefix . 'vsa_seo_links';
+
+		$sql_redirects = "CREATE TABLE {$table_redirects} (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			source_url varchar(500) NOT NULL,
+			match_type varchar(20) NOT NULL DEFAULT 'exact',
+			destination_url varchar(500) NOT NULL DEFAULT '',
+			status_code smallint(5) unsigned NOT NULL DEFAULT 301,
+			status varchar(16) NOT NULL DEFAULT 'active',
+			hits bigint(20) unsigned NOT NULL DEFAULT 0,
+			last_accessed datetime NULL DEFAULT NULL,
+			created_at datetime NOT NULL,
+			updated_at datetime NOT NULL,
+			PRIMARY KEY  (id),
+			KEY status_match (status, match_type),
+			KEY source_idx (source_url(191))
+		) {$charset_collate};";
+
+		$sql_404 = "CREATE TABLE {$table_404} (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			url_hash char(64) NOT NULL,
+			url varchar(500) NOT NULL,
+			referrer varchar(500) NOT NULL DEFAULT '',
+			user_agent varchar(255) NOT NULL DEFAULT '',
+			hits bigint(20) unsigned NOT NULL DEFAULT 1,
+			first_seen datetime NOT NULL,
+			last_seen datetime NOT NULL,
+			PRIMARY KEY  (id),
+			UNIQUE KEY url_hash (url_hash),
+			KEY last_seen_idx (last_seen),
+			KEY hits_idx (hits)
+		) {$charset_collate};";
+
+		$sql_links = "CREATE TABLE {$table_links} (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			post_id bigint(20) unsigned NOT NULL,
+			target_post_id bigint(20) unsigned NOT NULL DEFAULT 0,
+			target_url varchar(500) NOT NULL,
+			link_type varchar(16) NOT NULL DEFAULT 'internal',
+			is_nofollow tinyint(1) unsigned NOT NULL DEFAULT 0,
+			PRIMARY KEY  (id),
+			KEY post_id_idx (post_id),
+			KEY target_post_idx (target_post_id),
+			KEY link_type_idx (link_type)
+		) {$charset_collate};";
+
+		dbDelta( $sql_redirects );
+		dbDelta( $sql_404 );
+		dbDelta( $sql_links );
+
+		update_option( self::OPTION_DB_VERSION, VSA_SEO_DB_VERSION );
+	}
+}

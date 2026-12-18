@@ -1,0 +1,157 @@
+<?php
+/**
+ * Dynamic SEO variable replacement engine.
+ *
+ * @package VSA\SmartSeoSuite\Core
+ */
+
+namespace VSA\SmartSeoSuite\Core;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Class Variables
+ */
+final class Variables {
+
+	/**
+	 * Returns supported variable reference list for UI tooltips.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function get_supported_tags() {
+		return array(
+			'%title%'            => __( 'Current post, page, or archive title', 'vsa-smart-seo-suite' ),
+			'%sep%'              => __( 'Configured title separator', 'vsa-smart-seo-suite' ),
+			'%sitename%'         => __( 'Site title from WordPress General Settings', 'vsa-smart-seo-suite' ),
+			'%sitedesc%'         => __( 'Site tagline from WordPress General Settings', 'vsa-smart-seo-suite' ),
+			'%excerpt%'          => __( 'Post excerpt or auto-trimmed summary', 'vsa-smart-seo-suite' ),
+			'%category%'         => __( 'Primary or current category name', 'vsa-smart-seo-suite' ),
+			'%tag%'              => __( 'Current tag name', 'vsa-smart-seo-suite' ),
+			'%author%'           => __( 'Post or archive author display name', 'vsa-smart-seo-suite' ),
+			'%date%'             => __( 'Published date', 'vsa-smart-seo-suite' ),
+			'%modified%'         => __( 'Last modified date', 'vsa-smart-seo-suite' ),
+			'%page%'             => __( 'Pagination label when on page 2 or higher', 'vsa-smart-seo-suite' ),
+			'%searchphrase%'     => __( 'Current search query', 'vsa-smart-seo-suite' ),
+			'%currentyear%'      => __( 'Current 4-digit year', 'vsa-smart-seo-suite' ),
+			'%filename%'         => __( 'Attachment filename without extension', 'vsa-smart-seo-suite' ),
+		);
+	}
+
+	/**
+	 * Replaces dynamic placeholders in a template string.
+	 *
+	 * @param string               $template Template with %tag% placeholders.
+	 * @param array<string, mixed> $context  Optional context ('post', 'term', 'user', 'filename').
+	 * @return string
+	 */
+	public static function replace( $template, array $context = array() ) {
+		$template = (string) $template;
+		if ( '' === $template || false === strpos( $template, '%' ) ) {
+			return $template;
+		}
+
+		$titles_cfg = Settings::get_titles();
+		$post       = isset( $context['post'] ) && $context['post'] instanceof \WP_Post ? $context['post'] : null;
+		$term       = isset( $context['term'] ) && $context['term'] instanceof \WP_Term ? $context['term'] : null;
+		$user       = isset( $context['user'] ) && $context['user'] instanceof \WP_User ? $context['user'] : null;
+
+		$title_val    = '';
+		$excerpt_val  = '';
+		$category_val = '';
+		$tag_val      = '';
+		$author_val   = '';
+		$date_val     = '';
+		$modified_val = '';
+
+		if ( $post ) {
+			$title_val    = get_the_title( $post );
+			$excerpt_val  = self::build_excerpt( $post );
+			$date_val     = get_the_date( '', $post );
+			$modified_val = get_the_modified_date( '', $post );
+
+			$cats = get_the_category( $post->ID );
+			if ( ! empty( $cats ) && ! is_wp_error( $cats ) ) {
+				$category_val = $cats[0]->name;
+			}
+
+			$tags = get_the_tags( $post->ID );
+			if ( ! empty( $tags ) && ! is_wp_error( $tags ) ) {
+				$tag_val = $tags[0]->name;
+			}
+
+			$post_author = get_userdata( (int) $post->post_author );
+			if ( $post_author instanceof \WP_User ) {
+				$author_val = $post_author->display_name;
+			}
+		} elseif ( $term ) {
+			$title_val = $term->name;
+			if ( 'category' === $term->taxonomy ) {
+				$category_val = $term->name;
+			} elseif ( 'post_tag' === $term->taxonomy ) {
+				$tag_val = $term->name;
+			}
+			$excerpt_val = wp_strip_all_tags( $term->description );
+		} elseif ( $user ) {
+			$title_val  = $user->display_name;
+			$author_val = $user->display_name;
+		} elseif ( is_singular() ) {
+			$queried = get_queried_object();
+			if ( $queried instanceof \WP_Post ) {
+				return self::replace( $template, array_merge( $context, array( 'post' => $queried ) ) );
+			}
+		}
+
+		$paged     = max( 1, absint( get_query_var( 'paged' ) ), absint( get_query_var( 'page' ) ) );
+		$page_str  = $paged > 1
+			? sprintf(
+				/* translators: %d: Current page number. */
+				__( 'Page %d', 'vsa-smart-seo-suite' ),
+				$paged
+			)
+			: '';
+
+		$replacements = array(
+			'%title%'        => $title_val,
+			'%sep%'          => (string) $titles_cfg['separator'],
+			'%sitename%'     => get_bloginfo( 'name' ),
+			'%sitedesc%'     => get_bloginfo( 'description' ),
+			'%excerpt%'      => $excerpt_val,
+			'%category%'     => $category_val,
+			'%tag%'          => $tag_val,
+			'%author%'       => $author_val,
+			'%date%'         => $date_val,
+			'%modified%'     => $modified_val,
+			'%page%'         => $page_str,
+			'%searchphrase%' => is_search() ? get_search_query( false ) : '',
+			'%currentyear%'  => gmdate( 'Y' ),
+			'%filename%'     => isset( $context['filename'] ) ? (string) $context['filename'] : '',
+		);
+
+		$output = strtr( $template, $replacements );
+		// Collapse extra whitespace and dangling separators cleanly.
+		$output = preg_replace( '/\s+/', ' ', (string) $output );
+		return trim( (string) $output );
+	}
+
+	/**
+	 * Extracts a clean 160-character summary from a post.
+	 *
+	 * @param \WP_Post $post Post object.
+	 * @return string
+	 */
+	private static function build_excerpt( \WP_Post $post ) {
+		$raw = '' !== trim( (string) $post->post_excerpt )
+			? $post->post_excerpt
+			: wp_strip_all_tags( strip_shortcodes( $post->post_content ) );
+
+		$raw = trim( preg_replace( '/\s+/', ' ', (string) $raw ) );
+		if ( function_exists( 'mb_substr' ) && mb_strlen( $raw ) > 160 ) {
+			return mb_substr( $raw, 0, 157 ) . '...';
+		}
+		if ( strlen( $raw ) > 160 ) {
+			return substr( $raw, 0, 157 ) . '...';
+		}
+		return $raw;
+	}
+}

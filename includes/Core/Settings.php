@@ -1,0 +1,420 @@
+<?php
+/**
+ * Centralized settings and sanitization manager.
+ *
+ * @package VSA\SmartSeoSuite\Core
+ */
+
+namespace VSA\SmartSeoSuite\Core;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Class Settings
+ */
+final class Settings {
+
+	/**
+	 * Option keys.
+	 */
+	public const OPTION_MODULES      = 'vsa_seo_modules';
+	public const OPTION_GENERAL      = 'vsa_seo_general';
+	public const OPTION_TITLES       = 'vsa_seo_titles';
+	public const OPTION_INTEGRATIONS = 'vsa_seo_integrations';
+
+	/**
+	 * Returns default module states.
+	 *
+	 * @return array<string, bool>
+	 */
+	public static function get_default_modules() {
+		return array(
+			'titles_meta'      => true,
+			'seo_analyzer'     => true,
+			'schema'           => true,
+			'sitemap'          => true,
+			'instant_indexing' => false,
+			'redirections'     => true,
+			'monitor_404'      => true,
+			'breadcrumbs'      => true,
+			'image_seo'        => true,
+			'link_counter'     => true,
+			'content_ai'       => false,
+			'search_console'   => false,
+			'role_manager'     => true,
+		);
+	}
+
+	/**
+	 * Returns default General settings.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_general() {
+		return array(
+			'site_type'                  => 'organization',
+			'organization_name'          => get_bloginfo( 'name' ),
+			'organization_logo'          => '',
+			'person_name'                => '',
+			'social_facebook'            => '',
+			'social_twitter'             => '',
+			'social_youtube'             => '',
+			'social_linkedin'            => '',
+			'breadcrumbs_separator'      => '›',
+			'breadcrumbs_home_label'     => __( 'Home', 'vsa-smart-seo-suite' ),
+			'breadcrumbs_prefix'         => '',
+			'breadcrumbs_show_current'   => true,
+			'image_auto_alt'             => true,
+			'image_alt_template'         => '%title% - %sitename%',
+			'image_auto_title'           => false,
+			'image_title_template'       => '%title%',
+			'sitemap_items_per_page'     => 1000,
+			'sitemap_include_images'     => true,
+			'redirect_auto_post_slug'    => true,
+			'monitor_404_ignore_assets'  => true,
+			'monitor_404_retention_days' => 30,
+			'monitor_404_max_rows'       => 1000,
+			'indexnow_key'               => '',
+			'indexnow_auto_ping'         => false,
+			'delete_data_on_uninstall'   => false,
+		);
+	}
+
+	/**
+	 * Returns default Titles & Meta settings.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_titles() {
+		return array(
+			'separator'              => '-',
+			'home_title'             => '%sitename% %sep% %sitedesc%',
+			'home_description'       => '%sitedesc%',
+			'post_title'             => '%title% %sep% %sitename%',
+			'post_description'       => '%excerpt%',
+			'post_noindex'           => false,
+			'page_title'             => '%title% %sep% %sitename%',
+			'page_description'       => '%excerpt%',
+			'page_noindex'           => false,
+			'category_title'         => '%category% %sep% %sitename%',
+			'category_description'   => '',
+			'category_noindex'       => false,
+			'tag_title'              => '%tag% %sep% %sitename%',
+			'tag_description'        => '',
+			'tag_noindex'            => true,
+			'author_title'           => '%author% %sep% %sitename%',
+			'author_noindex'         => true,
+			'search_title'           => '%searchphrase% %sep% %sitename%',
+			'not_found_title'        => __( 'Page Not Found', 'vsa-smart-seo-suite' ) . ' %sep% %sitename%',
+			'og_enabled'             => true,
+			'twitter_enabled'        => true,
+			'twitter_card_type'      => 'summary_large_image',
+			'default_social_image'   => '',
+		);
+	}
+
+	/**
+	 * Returns default Integrations settings (strictly opt-in).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_integrations() {
+		return array(
+			'ai_provider'       => 'gemini',
+			'gemini_api_key'    => '',
+			'gemini_model'      => 'gemini-2.5-flash',
+			'openai_api_key'    => '',
+			'openai_model'      => 'gpt-4o-mini',
+			'gsc_client_id'     => '',
+			'gsc_client_secret' => '',
+			'gsc_site_url'      => home_url( '/' ),
+			'gsc_access_token'  => '',
+			'gsc_refresh_token' => '',
+			'gsc_token_expires' => 0,
+		);
+	}
+
+	/**
+	 * Gets enabled module map merged with defaults.
+	 *
+	 * @return array<string, bool>
+	 */
+	public static function get_modules() {
+		$saved = get_option( self::OPTION_MODULES, array() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		return wp_parse_args( array_map( 'boolval', $saved ), self::get_default_modules() );
+	}
+
+	/**
+	 * Checks whether a specific module is enabled.
+	 *
+	 * @param string $module_id Module slug.
+	 * @return bool
+	 */
+	public static function is_module_enabled( $module_id ) {
+		$modules = self::get_modules();
+		return ! empty( $modules[ $module_id ] );
+	}
+
+	/**
+	 * Gets General settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_general() {
+		$saved = get_option( self::OPTION_GENERAL, array() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		return wp_parse_args( $saved, self::get_default_general() );
+	}
+
+	/**
+	 * Gets Titles & Meta settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_titles() {
+		$saved = get_option( self::OPTION_TITLES, array() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		return wp_parse_args( $saved, self::get_default_titles() );
+	}
+
+	/**
+	 * Gets Integrations settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_integrations() {
+		$saved = get_option( self::OPTION_INTEGRATIONS, array() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		return wp_parse_args( $saved, self::get_default_integrations() );
+	}
+
+	/**
+	 * Updates modules option safely.
+	 *
+	 * @param array<string, mixed> $input Raw module toggles.
+	 * @return array<string, bool>
+	 */
+	public static function update_modules( array $input ) {
+		$defaults  = self::get_default_modules();
+		$sanitized = array();
+
+		foreach ( $defaults as $key => $default_val ) {
+			$sanitized[ $key ] = isset( $input[ $key ] ) ? (bool) $input[ $key ] : $default_val;
+		}
+
+		update_option( self::OPTION_MODULES, $sanitized );
+		return $sanitized;
+	}
+
+	/**
+	 * Sanitizes and saves General settings.
+	 *
+	 * @param array<string, mixed> $input Raw settings input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_general( array $input ) {
+		$current  = self::get_general();
+		$defaults = self::get_default_general();
+		$clean    = array();
+
+		$clean['site_type'] = ( isset( $input['site_type'] ) && in_array( $input['site_type'], array( 'organization', 'person' ), true ) )
+			? $input['site_type']
+			: $current['site_type'];
+
+		$text_fields = array(
+			'organization_name',
+			'person_name',
+			'breadcrumbs_separator',
+			'breadcrumbs_home_label',
+			'breadcrumbs_prefix',
+			'image_alt_template',
+			'image_title_template',
+			'indexnow_key',
+		);
+
+		foreach ( $text_fields as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] )
+				? sanitize_text_field( (string) $input[ $field ] )
+				: $current[ $field ];
+		}
+
+		$url_fields = array(
+			'organization_logo',
+			'social_facebook',
+			'social_twitter',
+			'social_youtube',
+			'social_linkedin',
+		);
+
+		foreach ( $url_fields as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] )
+				? esc_url_raw( (string) $input[ $field ] )
+				: $current[ $field ];
+		}
+
+		$bool_fields = array(
+			'breadcrumbs_show_current',
+			'image_auto_alt',
+			'image_auto_title',
+			'sitemap_include_images',
+			'redirect_auto_post_slug',
+			'monitor_404_ignore_assets',
+			'indexnow_auto_ping',
+			'delete_data_on_uninstall',
+		);
+
+		foreach ( $bool_fields as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] ) ? (bool) $input[ $field ] : false;
+		}
+
+		$clean['sitemap_items_per_page'] = isset( $input['sitemap_items_per_page'] )
+			? max( 100, min( 5000, absint( $input['sitemap_items_per_page'] ) ) )
+			: $defaults['sitemap_items_per_page'];
+
+		$clean['monitor_404_retention_days'] = isset( $input['monitor_404_retention_days'] )
+			? max( 1, min( 365, absint( $input['monitor_404_retention_days'] ) ) )
+			: $defaults['monitor_404_retention_days'];
+
+		$clean['monitor_404_max_rows'] = isset( $input['monitor_404_max_rows'] )
+			? max( 100, min( 10000, absint( $input['monitor_404_max_rows'] ) ) )
+			: $defaults['monitor_404_max_rows'];
+
+		update_option( self::OPTION_GENERAL, $clean );
+		return $clean;
+	}
+
+	/**
+	 * Sanitizes and saves Titles & Meta settings.
+	 *
+	 * @param array<string, mixed> $input Raw titles input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_titles( array $input ) {
+		$current = self::get_titles();
+		$clean   = array();
+
+		$text_fields = array(
+			'separator',
+			'home_title',
+			'post_title',
+			'page_title',
+			'category_title',
+			'tag_title',
+			'author_title',
+			'search_title',
+			'not_found_title',
+		);
+
+		foreach ( $text_fields as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] )
+				? sanitize_text_field( (string) $input[ $field ] )
+				: $current[ $field ];
+		}
+
+		$textarea_fields = array(
+			'home_description',
+			'post_description',
+			'page_description',
+			'category_description',
+			'tag_description',
+		);
+
+		foreach ( $textarea_fields as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] )
+				? sanitize_textarea_field( (string) $input[ $field ] )
+				: $current[ $field ];
+		}
+
+		$bool_fields = array(
+			'post_noindex',
+			'page_noindex',
+			'category_noindex',
+			'tag_noindex',
+			'author_noindex',
+			'og_enabled',
+			'twitter_enabled',
+		);
+
+		foreach ( $bool_fields as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] ) ? (bool) $input[ $field ] : false;
+		}
+
+		$clean['twitter_card_type'] = ( isset( $input['twitter_card_type'] ) && in_array( $input['twitter_card_type'], array( 'summary', 'summary_large_image' ), true ) )
+			? $input['twitter_card_type']
+			: 'summary_large_image';
+
+		$clean['default_social_image'] = isset( $input['default_social_image'] )
+			? esc_url_raw( (string) $input['default_social_image'] )
+			: $current['default_social_image'];
+
+		update_option( self::OPTION_TITLES, $clean );
+		return $clean;
+	}
+
+	/**
+	 * Sanitizes and saves Integrations settings while preserving masked secrets.
+	 *
+	 * @param array<string, mixed> $input Raw integrations input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_integrations( array $input ) {
+		$current = self::get_integrations();
+		$clean   = $current;
+
+		if ( isset( $input['ai_provider'] ) && in_array( $input['ai_provider'], array( 'gemini', 'openai' ), true ) ) {
+			$clean['ai_provider'] = $input['ai_provider'];
+		}
+
+		$text_fields = array( 'gemini_model', 'openai_model', 'gsc_client_id' );
+		foreach ( $text_fields as $field ) {
+			if ( isset( $input[ $field ] ) ) {
+				$clean[ $field ] = sanitize_text_field( (string) $input[ $field ] );
+			}
+		}
+
+		if ( isset( $input['gsc_site_url'] ) ) {
+			$clean['gsc_site_url'] = esc_url_raw( (string) $input['gsc_site_url'] );
+		}
+
+		$secret_fields = array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret' );
+		foreach ( $secret_fields as $field ) {
+			if ( isset( $input[ $field ] ) ) {
+				$raw_val = sanitize_text_field( (string) $input[ $field ] );
+				// Ignore placeholder mask values so existing secret is preserved.
+				if ( '' === $raw_val || false === strpos( $raw_val, '••••' ) ) {
+					$clean[ $field ] = $raw_val;
+				}
+			}
+		}
+
+		update_option( self::OPTION_INTEGRATIONS, $clean );
+		return $clean;
+	}
+
+	/**
+	 * Masks a secret string for safe UI display.
+	 *
+	 * @param string $secret Raw secret.
+	 * @return string
+	 */
+	public static function mask_secret( $secret ) {
+		$secret = (string) $secret;
+		if ( '' === $secret ) {
+			return '';
+		}
+		$len = strlen( $secret );
+		if ( $len <= 6 ) {
+			return str_repeat( '•', $len );
+		}
+		return '••••••••' . substr( $secret, -4 );
+	}
+}
