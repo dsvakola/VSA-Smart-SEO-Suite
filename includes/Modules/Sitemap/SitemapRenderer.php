@@ -114,6 +114,11 @@ final class SitemapRenderer {
 				$xml = self::build_news_xml();
 			} elseif ( 'video' === $type ) {
 				$xml = self::build_video_xml();
+			} elseif ( 'image' === $type ) {
+				$xml = self::build_image_xml( $page );
+				if ( $page > 1 && false === strpos( $xml, '<url>' ) ) {
+					return false;
+				}
 			} elseif ( in_array( $type, SitemapModule::get_public_post_types(), true ) ) {
 				$xml = self::build_post_type_xml( $type, $page );
 			} elseif ( in_array( $type, SitemapModule::get_public_taxonomies(), true ) ) {
@@ -189,6 +194,21 @@ final class SitemapRenderer {
 				$loc    = home_url( '/' . $tax . '-sitemap' . $suffix . '.xml' );
 				$tax_last = get_lastpostmodified( 'GMT' );
 				$out     .= "\t<sitemap>\n\t\t<loc>" . esc_url( $loc ) . "</loc>\n\t\t<lastmod>" . esc_html( $tax_last ? gmdate( DATE_W3C, strtotime( $tax_last ) ) : gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
+			}
+		}
+
+		// Dedicated image sitemap (posts and pages that carry images).
+		$general_cfg = Settings::get_general();
+		if ( ! empty( $general_cfg['sitemap_include_images'] ) ) {
+			$image_total = self::count_image_posts();
+			if ( $image_total > 0 ) {
+				$image_pages = max( 1, (int) ceil( $image_total / $per_page ) );
+				$image_last  = get_lastpostmodified( 'GMT' );
+				$image_iso   = $image_last ? gmdate( DATE_W3C, strtotime( $image_last ) ) : gmdate( DATE_W3C );
+				for ( $p = 1; $p <= $image_pages; $p++ ) {
+					$loc  = home_url( '/image-sitemap' . ( $p > 1 ? (string) $p : '' ) . '.xml' );
+					$out .= "\t<sitemap>\n\t\t<loc>" . esc_url( $loc ) . "</loc>\n\t\t<lastmod>" . esc_html( $image_iso ) . "</lastmod>\n\t</sitemap>\n";
+				}
 			}
 		}
 
@@ -281,8 +301,11 @@ final class SitemapRenderer {
 				'post_status'            => 'publish',
 				'posts_per_page'         => $per_page,
 				'paged'                  => $page,
-				'orderby'                => 'modified',
-				'order'                  => 'DESC',
+				'orderby'                => array(
+					'modified' => 'DESC',
+					'ID'       => 'DESC',
+				),
+				'ignore_sticky_posts'    => true, // Otherwise sticky (often old) posts are pushed to the top of page 1.
 				'no_found_rows'          => true,
 				'update_post_term_cache' => false,
 			)
@@ -395,6 +418,91 @@ final class SitemapRenderer {
 
 		$out .= '</urlset>';
 		return $out;
+	}
+
+	/**
+	 * SQL fragment and arguments selecting published posts that contain images.
+	 *
+	 * @return array{0:string,1:array<int,string>}
+	 */
+	private static function image_posts_sql() {
+		global $wpdb;
+		$types = SitemapModule::get_public_post_types();
+		if ( empty( $types ) ) {
+			return array( '1=0', array() );
+		}
+		$in  = implode( ',', array_fill( 0, count( $types ), '%s' ) );
+		$sql = "p.post_status = 'publish' AND p.post_password = '' AND p.post_type IN ($in) AND ( p.post_content LIKE %s OR EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pm WHERE pm.post_id = p.ID AND pm.meta_key = '_thumbnail_id' AND pm.meta_value > 0 ) )";
+		return array( $sql, array_merge( array_values( $types ), array( '%<img%' ) ) );
+	}
+
+	/**
+	 * Number of published posts that have at least one image.
+	 *
+	 * @return int
+	 */
+	private static function count_image_posts() {
+		global $wpdb;
+		list( $where, $args ) = self::image_posts_sql();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p WHERE $where", $args ) );
+	}
+
+	/**
+	 * Builds the image sitemap (one page).
+	 *
+	 * @param int $page 1-based page number.
+	 * @return string
+	 */
+	private static function build_image_xml( $page ) {
+		global $wpdb;
+		$general  = Settings::get_general();
+		$per_page = max( 100, absint( $general['sitemap_items_per_page'] ) );
+		$offset   = max( 0, ( max( 1, (int) $page ) - 1 ) * $per_page );
+		list( $where, $args ) = self::image_posts_sql();
+		$args[] = $per_page;
+		$args[] = $offset;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p WHERE $where ORDER BY p.post_modified_gmt DESC, p.ID DESC LIMIT %d OFFSET %d", $args ) );
+
+		$out  = self::xml_header();
+		$out .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' . "\n";
+
+		if ( ! empty( $ids ) ) {
+			$posts = get_posts(
+				array(
+					'post__in'            => array_map( 'intval', $ids ),
+					'post_type'           => 'any',
+					'post_status'         => 'publish',
+					'orderby'             => 'post__in',
+					'posts_per_page'      => count( $ids ),
+					'ignore_sticky_posts' => true,
+					'no_found_rows'       => true,
+				)
+			);
+			foreach ( $posts as $post ) {
+				if ( self::is_post_noindex( $post->ID ) ) {
+					continue;
+				}
+				$images = array();
+				foreach ( self::extract_post_images( $post ) as $img_url ) {
+					$img_url = self::absolute_url( $img_url );
+					if ( '' !== $img_url ) {
+						$images[] = $img_url;
+					}
+				}
+				if ( empty( $images ) ) {
+					continue;
+				}
+				$out .= "\t<url>\n\t\t<loc>" . esc_url( get_permalink( $post ) ) . "</loc>\n";
+				foreach ( $images as $img_url ) {
+					$out .= "\t\t<image:image>\n\t\t\t<image:loc>" . esc_url( $img_url ) . "</image:loc>\n\t\t</image:image>\n";
+				}
+				$out .= "\t</url>\n";
+			}
+		}
+
+		return $out . '</urlset>';
 	}
 
 	/**

@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -66,6 +66,12 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.2.1 =
+* Fixed: Post sitemaps listed sticky (often old) posts first; entries are now ordered by last modification, newest first.
+* New: Dedicated image sitemap (image-sitemap.xml) listed in the sitemap index.
+* Fixed: The Import & Export tab no longer pops its buttons in late; detection is cached and pre-loaded.
+* Changed: Removed the "Active in Core (Phase 1)" badge from module cards.
 
 = 1.2.0 =
 * New: Related Posts module. Cards with featured image, H4 title, short excerpt and Read More, matched by shared categories and/or tags, with its own settings tab and the [vsa_seo_related_posts] shortcode.

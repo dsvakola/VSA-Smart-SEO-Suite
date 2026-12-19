@@ -274,9 +274,6 @@
 
 		const grid = h('div', { className: 'vsa-seo-module-grid' }, filtered.map(function (mod) {
 			const enabled = Boolean(state.modules[mod.id]);
-			const statusLabel = mod.ready
-				? 'Active in Core (Phase 1)'
-				: 'Scheduled for Phase ' + mod.phase;
 
 			return h('div', {
 				className: 'vsa-seo-module-card' + (enabled ? ' is-enabled' : '')
@@ -300,9 +297,7 @@
 				]),
 				h('div', { className: 'vsa-seo-module-meta' }, [
 					h('span', null, enabled ? 'Enabled' : 'Disabled'),
-					h('span', {
-						className: 'vsa-seo-status-chip ' + (mod.ready ? 'is-ready' : 'is-planned')
-					}, statusLabel)
+					mod.ready ? null : h('span', { className: 'vsa-seo-status-chip is-planned' }, 'Coming soon')
 				])
 			]);
 		}));
@@ -835,13 +830,20 @@
 		return node;
 	}
 
+	let importDetectLoading = false;
 	async function loadImportDetect() {
+		if (importDetectLoading) {
+			return;
+		}
+		importDetectLoading = true;
 		try {
 			const res = await apiGet('import/detect');
 			state.importDetect = res;
 			render();
 		} catch (err) {
 			showNotice(err.message || cfg.i18n.error, true);
+		} finally {
+			importDetectLoading = false;
 		}
 	}
 
@@ -1048,6 +1050,17 @@
 
 		const rm = state.importDetect && state.importDetect.rank_math;
 		const yo = state.importDetect && state.importDetect.yoast;
+
+		if (!state.importDetect) {
+			return h('section', { className: 'vsa-seo-panel' }, [
+				h('div', { className: 'vsa-seo-panel-header' }, [
+					h('div', null, [
+						h('h2', null, 'One-Click SEO Importer & Settings Backup'),
+						h('p', { className: 'vsa-seo-panel-desc' }, 'Detecting Rank Math and Yoast SEO data\u2026')
+					])
+				])
+			]);
+		}
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
@@ -1957,4 +1970,10 @@
 
 	bindTabNavigation();
 	render();
+	// Warm the importer detection in the background so the Import tab opens instantly.
+	window.setTimeout(function () {
+		if (!state.importDetect) {
+			loadImportDetect();
+		}
+	}, 400);
 })();

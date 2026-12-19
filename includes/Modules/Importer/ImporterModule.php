@@ -27,6 +27,11 @@ final class ImporterModule {
 	public static function detect_sources() {
 		global $wpdb;
 
+		$cached = get_transient( 'vsa_seo_import_detect' );
+		if ( is_array( $cached ) ) {
+			return $cached;
+		}
+
 		// Detect Rank Math posts count.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$rm_posts = (int) $wpdb->get_var(
@@ -55,7 +60,7 @@ final class ImporterModule {
 			)
 		);
 
-		return array(
+		$result = array(
 			'rank_math' => array(
 				'available' => $rm_posts > 0 || $rm_redirects > 0 || false !== get_option( 'rank-math-options-titles' ),
 				'posts'     => $rm_posts,
@@ -67,6 +72,8 @@ final class ImporterModule {
 				'redirects' => 0,
 			),
 		);
+		set_transient( 'vsa_seo_import_detect', $result, 10 * MINUTE_IN_SECONDS );
+		return $result;
 	}
 
 	/**
