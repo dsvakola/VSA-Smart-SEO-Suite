@@ -92,12 +92,41 @@ final class Plugin {
 	}
 
 	/**
+	 * Runs one-time upgrade tasks when the plugin version changes.
+	 *
+	 * @return void
+	 */
+	private static function maybe_upgrade() {
+		$stored = (string) get_option( 'vsa_seo_version', '' );
+		if ( VSA_SEO_VERSION === $stored ) {
+			return;
+		}
+
+		if ( '' !== $stored && version_compare( $stored, '1.1.0', '<' ) ) {
+			// Authors no longer get Content AI access by default (it spends the site owner's API key).
+			$author = get_role( 'author' );
+			if ( $author && $author->has_cap( 'vsa_seo_use_ai' ) ) {
+				$author->remove_cap( 'vsa_seo_use_ai' );
+			}
+		}
+
+		// Rebuild rewrite rules and re-index internal links once after an update.
+		delete_option( SitemapModule::OPTION_REWRITE_VER );
+		delete_option( InstantIndexingModule::OPTION_REWRITE_KEY );
+		delete_option( 'vsa_seo_links_reindexed' );
+		Settings::get_integrations(); // Triggers the one-time credential storage migration.
+
+		update_option( 'vsa_seo_version', VSA_SEO_VERSION );
+	}
+
+	/**
 	 * Boots core services, admin UI, REST API, and enabled modules.
 	 *
 	 * @return void
 	 */
 	public function boot() {
 		Installer::maybe_install();
+		self::maybe_upgrade();
 		Cron::init();
 
 		$admin_role = get_role( 'administrator' );

@@ -97,11 +97,17 @@ final class ImageSeoModule implements ModuleInterface {
 		);
 
 		if ( ! empty( $general['image_auto_alt'] ) && empty( $attr['alt'] ) ) {
-			$attr['alt'] = Variables::replace( (string) $general['image_alt_template'], $ctx );
+			$alt = $this->clean_generated( Variables::replace( (string) $general['image_alt_template'], $ctx ) );
+			if ( '' !== $alt ) {
+				$attr['alt'] = $alt;
+			}
 		}
 
 		if ( ! empty( $general['image_auto_title'] ) && empty( $attr['title'] ) ) {
-			$attr['title'] = Variables::replace( (string) $general['image_title_template'], $ctx );
+			$img_title = $this->clean_generated( Variables::replace( (string) $general['image_title_template'], $ctx ) );
+			if ( '' !== $img_title ) {
+				$attr['title'] = $img_title;
+			}
 		}
 
 		return $attr;
@@ -136,8 +142,10 @@ final class ImageSeoModule implements ModuleInterface {
 
 			if ( ! empty( $general['image_auto_alt'] ) ) {
 				$cur_alt = $tags->get_attribute( 'alt' );
-				if ( null === $cur_alt || '' === trim( (string) $cur_alt ) ) {
-					$fallback_alt = Variables::replace( (string) $general['image_alt_template'], $ctx );
+				// An explicit alt="" marks a decorative image (WCAG); only add alt text when the attribute is missing.
+				$override_empty = (bool) apply_filters( 'vsa_seo_image_alt_override_empty', false );
+				if ( null === $cur_alt || ( $override_empty && '' === trim( (string) $cur_alt ) ) ) {
+					$fallback_alt = $this->clean_generated( Variables::replace( (string) $general['image_alt_template'], $ctx ) );
 					if ( '' !== $fallback_alt ) {
 						$tags->set_attribute( 'alt', $fallback_alt );
 					}
@@ -147,7 +155,7 @@ final class ImageSeoModule implements ModuleInterface {
 			if ( ! empty( $general['image_auto_title'] ) ) {
 				$cur_title = $tags->get_attribute( 'title' );
 				if ( null === $cur_title || '' === trim( (string) $cur_title ) ) {
-					$fallback_title = Variables::replace( (string) $general['image_title_template'], $ctx );
+					$fallback_title = $this->clean_generated( Variables::replace( (string) $general['image_title_template'], $ctx ) );
 					if ( '' !== $fallback_title ) {
 						$tags->set_attribute( 'title', $fallback_title );
 					}
@@ -164,6 +172,18 @@ final class ImageSeoModule implements ModuleInterface {
 	 * @param string|false $path File path or URL.
 	 * @return string
 	 */
+	/**
+	 * Trims dangling separators left behind when a template variable is empty.
+	 *
+	 * @param string $text Generated text.
+	 * @return string
+	 */
+	private function clean_generated( $text ) {
+		$text = trim( (string) $text );
+		$out  = preg_replace( '/^[\s\-\x{2013}\x{2014}|\x{00B7}\x{2022}\x{203A}\x{00BB}:,]+|[\s\-\x{2013}\x{2014}|\x{00B7}\x{2022}\x{203A}\x{00BB}:,]+$/u', '', $text );
+		return null === $out ? $text : trim( $out );
+	}
+
 	private function clean_filename( $path ) {
 		if ( ! $path ) {
 			return '';

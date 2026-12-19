@@ -112,7 +112,7 @@ final class Gutenberg {
 				'postDescTemplate'   => (string) $titles_cfg['post_description'],
 				'pageDescTemplate'   => (string) $titles_cfg['page_description'],
 				'defaultSocialImage' => (string) $titles_cfg['default_social_image'],
-				'canEditAdvanced'    => current_user_can( 'vsa_seo_edit_advanced' ) || current_user_can( 'edit_others_posts' ) || current_user_can( 'manage_options' ),
+				'canEditAdvanced'    => \VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta::can_edit_advanced(),
 				'logoUrl'            => esc_url( VSA_SEO_URL . 'assets/images/vsa-logo.png' ),
 				'restUrl'            => esc_url_raw( rest_url( RestApi::NAMESPACE . '/' ) ),
 				'restNonce'          => wp_create_nonce( 'wp_rest' ),

@@ -331,6 +331,9 @@ final class RestApi {
 		switch ( $section ) {
 			case 'modules':
 				$saved = Settings::update_modules( $data );
+				// Make sure rewrite rules (sitemaps, IndexNow key file) are rebuilt on the next request.
+				delete_option( SitemapModule::OPTION_REWRITE_VER );
+				delete_option( InstantIndexingModule::OPTION_REWRITE_KEY );
 				break;
 			case 'general':
 				$saved = Settings::update_general( $data );
@@ -715,6 +718,21 @@ final class RestApi {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function ai_suggest( \WP_REST_Request $request ) {
+		// Per-user hourly throttle protects the site owner's API budget.
+		$limit = (int) apply_filters( 'vsa_seo_ai_hourly_limit', 30 );
+		if ( $limit > 0 && ! current_user_can( 'manage_options' ) ) {
+			$throttle_key = 'vsa_seo_ai_rl_' . get_current_user_id();
+			$used         = (int) get_transient( $throttle_key );
+			if ( $used >= $limit ) {
+				return new \WP_Error(
+					'vsa_seo_ai_rate_limited',
+					__( 'Hourly Content AI limit reached. Please try again later.', 'vsa-smart-seo-suite' ),
+					array( 'status' => 429 )
+				);
+			}
+			set_transient( $throttle_key, $used + 1, HOUR_IN_SECONDS );
+		}
+
 		$task    = sanitize_key( (string) $request->get_param( 'task' ) );
 		$title   = sanitize_text_field( (string) $request->get_param( 'title' ) );
 		$keyword = sanitize_text_field( (string) $request->get_param( 'keyword' ) );

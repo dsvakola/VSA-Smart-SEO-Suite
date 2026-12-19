@@ -159,20 +159,22 @@ final class SearchConsoleModule implements ModuleInterface {
 			)
 		);
 
+		$status = 'error';
 		if ( ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) ) {
 			$body = json_decode( (string) wp_remote_retrieve_body( $res ), true );
 			if ( ! empty( $body['access_token'] ) ) {
+				$status = 'connected';
 				$cfg['gsc_access_token']  = sanitize_text_field( (string) $body['access_token'] );
 				$cfg['gsc_token_expires'] = time() + absint( isset( $body['expires_in'] ) ? $body['expires_in'] : 3600 ) - 60;
 				if ( ! empty( $body['refresh_token'] ) ) {
 					$cfg['gsc_refresh_token'] = sanitize_text_field( (string) $body['refresh_token'] );
 				}
-				update_option( Settings::OPTION_INTEGRATIONS, $cfg );
+				Settings::save_integrations( $cfg );
 				delete_transient( self::CACHE_REPORT );
 			}
 		}
 
-		wp_safe_redirect( self::get_redirect_uri() );
+		wp_safe_redirect( add_query_arg( 'vsa_gsc', $status, self::get_redirect_uri() ) );
 		exit;
 	}
 
@@ -196,7 +198,7 @@ final class SearchConsoleModule implements ModuleInterface {
 		$cfg['gsc_access_token']  = '';
 		$cfg['gsc_refresh_token'] = '';
 		$cfg['gsc_token_expires'] = 0;
-		update_option( Settings::OPTION_INTEGRATIONS, $cfg );
+		Settings::save_integrations( $cfg );
 		delete_transient( self::CACHE_REPORT );
 	}
 
@@ -357,7 +359,7 @@ final class SearchConsoleModule implements ModuleInterface {
 
 		$cfg['gsc_access_token']  = sanitize_text_field( (string) $body['access_token'] );
 		$cfg['gsc_token_expires'] = time() + absint( isset( $body['expires_in'] ) ? $body['expires_in'] : 3600 ) - 60;
-		update_option( Settings::OPTION_INTEGRATIONS, $cfg );
+		Settings::save_integrations( $cfg );
 
 		return $cfg['gsc_access_token'];
 	}

@@ -142,7 +142,7 @@ final class Metabox {
 				'pageDescTemplate'   => (string) $titles_cfg['page_description'],
 				'defaultSocialImage' => (string) $titles_cfg['default_social_image'],
 				'featuredImage'      => $post_id && has_post_thumbnail( $post_id ) ? (string) get_the_post_thumbnail_url( $post_id, 'full' ) : '',
-				'canEditAdvanced'    => current_user_can( 'vsa_seo_edit_advanced' ) || current_user_can( 'edit_others_posts' ) || current_user_can( 'manage_options' ),
+				'canEditAdvanced'    => PostMeta::can_edit_advanced(),
 				'meta'               => $meta,
 			)
 		);
@@ -210,45 +210,58 @@ final class Metabox {
 		$raw = wp_unslash( $_POST['vsa_seo_meta'] );
 
 		if ( isset( $raw['title'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( (string) $raw['title'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( (string) $raw['title'] ) );
 		}
 		if ( isset( $raw['description'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( (string) $raw['description'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( (string) $raw['description'] ) );
 		}
 		if ( isset( $raw['focus_keywords'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_KEYWORDS, PostMeta::sanitize_json_keywords( (string) $raw['focus_keywords'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_KEYWORDS, PostMeta::sanitize_json_keywords( (string) $raw['focus_keywords'] ) );
 		}
 		if ( isset( $raw['pillar_content'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_PILLAR, PostMeta::sanitize_bool_flag( $raw['pillar_content'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_PILLAR, PostMeta::sanitize_bool_flag( $raw['pillar_content'] ) );
 		}
 		if ( isset( $raw['breadcrumb_title'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_BREADCRUMB, sanitize_text_field( (string) $raw['breadcrumb_title'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_BREADCRUMB, sanitize_text_field( (string) $raw['breadcrumb_title'] ) );
 		}
 		if ( isset( $raw['social'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( (string) $raw['social'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( (string) $raw['social'] ) );
 		}
 		if ( isset( $raw['score'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_SCORE, PostMeta::sanitize_score( $raw['score'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_SCORE, PostMeta::sanitize_score( $raw['score'] ) );
 		}
 		if ( isset( $raw['insights_score'] ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_INSIGHTS_SCORE, PostMeta::sanitize_score( $raw['insights_score'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_INSIGHTS_SCORE, PostMeta::sanitize_score( $raw['insights_score'] ) );
 		}
 
-		if ( current_user_can( 'vsa_seo_edit_advanced' ) || current_user_can( 'edit_others_posts' ) || current_user_can( 'manage_options' ) ) {
+		if ( PostMeta::can_edit_advanced() ) {
 			if ( isset( $raw['canonical'] ) ) {
-				update_post_meta( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( (string) $raw['canonical'] ) );
+				PostMeta::store( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( (string) $raw['canonical'] ) );
 			}
 			if ( isset( $raw['robots'] ) ) {
-				update_post_meta( $post_id, PostMeta::KEY_ROBOTS, PostMeta::sanitize_json_robots( (string) $raw['robots'] ) );
+				$robots_json = PostMeta::sanitize_json_robots( (string) $raw['robots'] );
+				$robots_arr  = PostMeta::decode_input( $robots_json );
+				$has_flag    = false;
+				foreach ( array( 'noindex', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ) as $flag ) {
+					if ( ! empty( $robots_arr[ $flag ] ) ) {
+						$has_flag = true;
+					}
+				}
+				if ( $has_flag ) {
+					PostMeta::store( $post_id, PostMeta::KEY_ROBOTS, $robots_json );
+				} else {
+					// Untouched defaults are not stored so the global Titles & Meta noindex rules still apply.
+					delete_post_meta( $post_id, PostMeta::KEY_ROBOTS );
+				}
 			}
 			if ( isset( $raw['advanced_robots'] ) ) {
-				update_post_meta( $post_id, PostMeta::KEY_ADVANCED_ROBOTS, PostMeta::sanitize_json_advanced_robots( (string) $raw['advanced_robots'] ) );
+				PostMeta::store( $post_id, PostMeta::KEY_ADVANCED_ROBOTS, PostMeta::sanitize_json_advanced_robots( (string) $raw['advanced_robots'] ) );
 			}
 			if ( isset( $raw['redirect'] ) ) {
-				update_post_meta( $post_id, PostMeta::KEY_REDIRECT, PostMeta::sanitize_json_redirect( (string) $raw['redirect'] ) );
+				PostMeta::store( $post_id, PostMeta::KEY_REDIRECT, PostMeta::sanitize_json_redirect( (string) $raw['redirect'] ) );
 			}
 			if ( isset( $raw['schema'] ) ) {
-				update_post_meta( $post_id, PostMeta::KEY_SCHEMA, PostMeta::sanitize_json_passthrough( (string) $raw['schema'] ) );
+				PostMeta::store( $post_id, PostMeta::KEY_SCHEMA, PostMeta::sanitize_json_passthrough( (string) $raw['schema'] ) );
 			}
 		}
 	}

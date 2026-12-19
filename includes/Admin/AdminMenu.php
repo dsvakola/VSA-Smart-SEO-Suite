@@ -29,6 +29,7 @@ final class AdminMenu {
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'register_menus' ) );
 		add_filter( 'plugin_action_links_' . VSA_SEO_BASENAME, array( __CLASS__, 'add_action_links' ) );
+		add_filter( 'submenu_file', array( __CLASS__, 'filter_submenu_file' ) );
 	}
 
 	/**
@@ -37,7 +38,40 @@ final class AdminMenu {
 	 * @return void
 	 */
 	public static function register_menus() {
-		$cap = current_user_can( 'vsa_seo_manage_options' ) ? 'vsa_seo_manage_options' : 'manage_options';
+		$full_access = current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' );
+		$cap         = current_user_can( 'vsa_seo_manage_options' ) ? 'vsa_seo_manage_options' : 'manage_options';
+
+		// Users who hold only the Redirects or Analytics capability still get a working menu.
+		if ( ! $full_access ) {
+			$limited_cap = '';
+			if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
+				$limited_cap = 'vsa_seo_manage_redirects';
+			} elseif ( current_user_can( 'vsa_seo_view_analytics' ) ) {
+				$limited_cap = 'vsa_seo_view_analytics';
+			}
+			if ( '' === $limited_cap ) {
+				return;
+			}
+			add_menu_page(
+				__( 'VSA Smart SEO Suite', 'vsa-smart-seo-suite' ),
+				__( 'VSA Smart SEO', 'vsa-smart-seo-suite' ),
+				$limited_cap,
+				self::MENU_SLUG,
+				array( __CLASS__, 'render_page' ),
+				'dashicons-chart-line',
+				58
+			);
+			if ( current_user_can( 'vsa_seo_manage_redirects' ) && Settings::is_module_enabled( 'redirections' ) ) {
+				add_submenu_page( self::MENU_SLUG, __( 'Redirections', 'vsa-smart-seo-suite' ), __( 'Redirections', 'vsa-smart-seo-suite' ), 'vsa_seo_manage_redirects', self::MENU_SLUG, array( __CLASS__, 'render_page' ) );
+			}
+			if ( current_user_can( 'vsa_seo_manage_redirects' ) && Settings::is_module_enabled( 'monitor_404' ) ) {
+				add_submenu_page( self::MENU_SLUG, __( '404 Monitor', 'vsa-smart-seo-suite' ), __( '404 Monitor', 'vsa-smart-seo-suite' ), 'vsa_seo_manage_redirects', self::MENU_SLUG . '&tab=monitor404', array( __CLASS__, 'render_page' ) );
+			}
+			if ( current_user_can( 'vsa_seo_view_analytics' ) && Settings::is_module_enabled( 'search_console' ) ) {
+				add_submenu_page( self::MENU_SLUG, __( 'Search Console Analytics', 'vsa-smart-seo-suite' ), __( 'Analytics (GSC)', 'vsa-smart-seo-suite' ), 'vsa_seo_view_analytics', self::MENU_SLUG . '&tab=analytics', array( __CLASS__, 'render_page' ) );
+			}
+			return;
+		}
 
 		add_menu_page(
 			__( 'VSA Smart SEO Suite', 'vsa-smart-seo-suite' ),
@@ -161,6 +195,42 @@ final class AdminMenu {
 	}
 
 	/**
+	 * Tabs the current user may open, based on their capabilities.
+	 *
+	 * @return string[]
+	 */
+	private static function get_allowed_tabs() {
+		if ( current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' ) ) {
+			return array( 'dashboard', 'wizard', 'general', 'titles', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
+		}
+		$tabs = array();
+		if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
+			$tabs[] = 'redirections';
+			$tabs[] = 'monitor404';
+		}
+		if ( current_user_can( 'vsa_seo_view_analytics' ) ) {
+			$tabs[] = 'analytics';
+		}
+		return $tabs;
+	}
+
+	/**
+	 * Keeps the matching submenu entry highlighted for tab-based pages.
+	 *
+	 * @param string|null $submenu_file Current submenu file.
+	 * @return string|null
+	 */
+	public static function filter_submenu_file( $submenu_file ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( isset( $_GET['page'] ) && self::MENU_SLUG === sanitize_key( wp_unslash( $_GET['page'] ) ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
+			return '' === $tab || 'dashboard' === $tab ? self::MENU_SLUG : self::MENU_SLUG . '&tab=' . $tab;
+		}
+		return $submenu_file;
+	}
+
+	/**
 	 * Adds quick Settings link on Plugins list screen.
 	 *
 	 * @param array<int, string> $links Existing plugin action links.
@@ -182,7 +252,8 @@ final class AdminMenu {
 	 * @return void
 	 */
 	public static function render_page() {
-		if ( ! current_user_can( 'vsa_seo_manage_options' ) && ! current_user_can( 'manage_options' ) ) {
+		$allowed_tabs = self::get_allowed_tabs();
+		if ( empty( $allowed_tabs ) ) {
 			wp_die( esc_html__( 'You do not have permission to access VSA Smart SEO Suite settings.', 'vsa-smart-seo-suite' ) );
 		}
 
@@ -191,6 +262,9 @@ final class AdminMenu {
 		$allowed    = array( 'dashboard', 'wizard', 'general', 'titles', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
 		if ( ! in_array( $active_tab, $allowed, true ) ) {
 			$active_tab = 'dashboard';
+		}
+		if ( ! in_array( $active_tab, $allowed_tabs, true ) ) {
+			$active_tab = reset( $allowed_tabs );
 		}
 
 		$tabs = array(
@@ -214,6 +288,7 @@ final class AdminMenu {
 				$active_tab = 'dashboard';
 			}
 		}
+		$tabs = array_intersect_key( $tabs, array_flip( $allowed_tabs ) );
 		?>
 		<div class="wrap vsa-seo-wrap" data-active-tab="<?php echo esc_attr( $active_tab ); ?>">
 			<div id="vsa-seo-notice-banner" class="vsa-seo-notice-banner" hidden role="status" aria-live="polite">

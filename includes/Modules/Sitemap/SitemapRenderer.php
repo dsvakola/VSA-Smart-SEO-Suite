@@ -104,7 +104,7 @@ final class SitemapRenderer {
 	 * @return void
 	 */
 	public static function output_xml( $type, $page ) {
-		$cache_key = 'vsa_seo_sm_' . $type . '_' . $page;
+		$cache_key = 'vsa_seo_sm_' . md5( SitemapModule::cache_version() . '|' . $type . '|' . $page );
 		$xml       = get_transient( $cache_key );
 
 		if ( false === $xml ) {
@@ -119,9 +119,7 @@ final class SitemapRenderer {
 			} elseif ( in_array( $type, SitemapModule::get_public_taxonomies(), true ) ) {
 				$xml = self::build_taxonomy_xml( $type, $page );
 			} else {
-				status_header( 404 );
-				nocache_headers();
-				return;
+				return false;
 			}
 			set_transient( $cache_key, $xml, HOUR_IN_SECONDS );
 		}
@@ -133,6 +131,7 @@ final class SitemapRenderer {
 		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Properly XML-escaped inside builder methods.
 		echo $xml;
+		return true;
 	}
 
 	/**
@@ -188,7 +187,8 @@ final class SitemapRenderer {
 			for ( $p = 1; $p <= $pages; $p++ ) {
 				$suffix = $p > 1 ? (string) $p : '';
 				$loc    = home_url( '/' . $tax . '-sitemap' . $suffix . '.xml' );
-				$out   .= "\t<sitemap>\n\t\t<loc>" . esc_url( $loc ) . "</loc>\n\t\t<lastmod>" . esc_html( gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
+				$tax_last = get_lastpostmodified( 'GMT' );
+				$out     .= "\t<sitemap>\n\t\t<loc>" . esc_url( $loc ) . "</loc>\n\t\t<lastmod>" . esc_html( $tax_last ? gmdate( DATE_W3C, strtotime( $tax_last ) ) : gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
 			}
 		}
 
@@ -206,8 +206,10 @@ final class SitemapRenderer {
 			$out .= "\t<sitemap>\n\t\t<loc>" . esc_url( home_url( '/news-sitemap.xml' ) ) . "</loc>\n\t\t<lastmod>" . esc_html( gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
 		}
 
-		// Video sitemap when video-containing posts exist.
-		$out .= "\t<sitemap>\n\t\t<loc>" . esc_url( home_url( '/video-sitemap.xml' ) ) . "</loc>\n\t\t<lastmod>" . esc_html( gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
+		// Video sitemap only when video-containing posts exist.
+		if ( false !== strpos( self::build_video_xml(), '<video:video>' ) ) {
+			$out .= "\t<sitemap>\n\t\t<loc>" . esc_url( home_url( '/video-sitemap.xml' ) ) . "</loc>\n\t\t<lastmod>" . esc_html( gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
+		}
 
 		$out .= '</sitemapindex>';
 		return $out;
@@ -221,7 +223,44 @@ final class SitemapRenderer {
 	 */
 	private static function is_post_noindex( $post_id ) {
 		$robots = PostMeta::decode_input( get_post_meta( $post_id, PostMeta::KEY_ROBOTS, true ) );
-		return ! empty( $robots['noindex'] );
+		if ( ! empty( $robots['noindex'] ) ) {
+			return true;
+		}
+
+		// Password-protected posts, posts redirected elsewhere and posts canonicalised to another URL do not belong in a sitemap.
+		if ( '' !== (string) get_post_field( 'post_password', $post_id ) ) {
+			return true;
+		}
+		$redirect = PostMeta::decode_input( get_post_meta( $post_id, PostMeta::KEY_REDIRECT, true ) );
+		if ( ! empty( $redirect['enabled'] ) && ! empty( $redirect['destination_url'] ) ) {
+			return true;
+		}
+		$canonical = (string) get_post_meta( $post_id, PostMeta::KEY_CANONICAL, true );
+		if ( '' !== $canonical && untrailingslashit( $canonical ) !== untrailingslashit( (string) get_permalink( $post_id ) ) ) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Converts a possibly relative image URL to an absolute one; returns '' for unusable sources.
+	 *
+	 * @param string $src Image source.
+	 * @return string
+	 */
+	private static function absolute_url( $src ) {
+		$src = trim( (string) $src );
+		if ( '' === $src || 0 === stripos( $src, 'data:' ) ) {
+			return '';
+		}
+		if ( 0 === strpos( $src, '//' ) ) {
+			return set_url_scheme( 'https:' . $src );
+		}
+		if ( 0 === strpos( $src, '/' ) ) {
+			return home_url( $src );
+		}
+		return $src;
 	}
 
 	/**
@@ -265,6 +304,10 @@ final class SitemapRenderer {
 
 			if ( $include_images ) {
 				foreach ( self::extract_post_images( $post ) as $img_url ) {
+					$img_url = self::absolute_url( $img_url );
+					if ( '' === $img_url ) {
+						continue;
+					}
 					$out .= "\t\t<image:image>\n\t\t\t<image:loc>" . esc_url( $img_url ) . "</image:loc>\n\t\t</image:image>\n";
 				}
 			}

@@ -248,6 +248,7 @@ final class SchemaGraph {
 					'author'           => array(
 						'@type' => 'Person',
 						'name'  => $author_name,
+						'url'   => $author_user instanceof \WP_User ? get_author_posts_url( $author_user->ID ) : home_url( '/' ),
 					),
 					'publisher'        => array( '@id' => $identity_id ),
 					'mainEntityOfPage' => array( '@id' => $current_url . '#webpage' ),

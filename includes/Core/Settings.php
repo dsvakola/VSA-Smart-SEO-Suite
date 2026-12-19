@@ -21,6 +21,32 @@ final class Settings {
 	public const OPTION_GENERAL      = 'vsa_seo_general';
 	public const OPTION_TITLES       = 'vsa_seo_titles';
 	public const OPTION_INTEGRATIONS = 'vsa_seo_integrations';
+	public const OPTION_SECRETS      = 'vsa_seo_secrets';
+
+	/**
+	 * Integration keys stored in the separate, non-autoloaded secrets option.
+	 *
+	 * @return string[]
+	 */
+	public static function get_secret_keys() {
+		return array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret', 'gsc_access_token', 'gsc_refresh_token' );
+	}
+
+	/**
+	 * Persists integrations, keeping credentials out of the autoloaded options row.
+	 *
+	 * @param array<string, mixed> $cfg Full integrations array.
+	 * @return void
+	 */
+	public static function save_integrations( array $cfg ) {
+		$secrets = array();
+		foreach ( self::get_secret_keys() as $key ) {
+			$secrets[ $key ] = isset( $cfg[ $key ] ) ? (string) $cfg[ $key ] : '';
+			unset( $cfg[ $key ] );
+		}
+		update_option( self::OPTION_INTEGRATIONS, $cfg, true );
+		update_option( self::OPTION_SECRETS, $secrets, false );
+	}
 
 	/**
 	 * Returns default module states.
@@ -194,7 +220,25 @@ final class Settings {
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}
-		$merged = wp_parse_args( $saved, self::get_default_integrations() );
+		$secrets = get_option( self::OPTION_SECRETS, null );
+		if ( ! is_array( $secrets ) ) {
+			// One-time migration of credentials stored by earlier versions in the main option.
+			$secrets = array();
+			foreach ( self::get_secret_keys() as $key ) {
+				if ( isset( $saved[ $key ] ) ) {
+					$secrets[ $key ] = (string) $saved[ $key ];
+				}
+			}
+			$legacy = $saved;
+			update_option( self::OPTION_SECRETS, $secrets, false );
+			foreach ( self::get_secret_keys() as $key ) {
+				unset( $legacy[ $key ] );
+			}
+			if ( count( $legacy ) !== count( $saved ) ) {
+				update_option( self::OPTION_INTEGRATIONS, $legacy, true );
+			}
+		}
+		$merged = wp_parse_args( array_merge( $saved, $secrets ), self::get_default_integrations() );
 		if ( isset( $merged['gemini_model'] ) && 'gemini-2.5-flash' === trim( (string) $merged['gemini_model'] ) ) {
 			$merged['gemini_model'] = 'gemini-3.5-flash-lite';
 		}
@@ -208,11 +252,11 @@ final class Settings {
 	 * @return array<string, bool>
 	 */
 	public static function update_modules( array $input ) {
-		$defaults  = self::get_default_modules();
+		$current   = self::get_modules();
 		$sanitized = array();
 
-		foreach ( $defaults as $key => $default_val ) {
-			$sanitized[ $key ] = isset( $input[ $key ] ) ? (bool) $input[ $key ] : $default_val;
+		foreach ( $current as $key => $current_val ) {
+			$sanitized[ $key ] = isset( $input[ $key ] ) ? (bool) $input[ $key ] : (bool) $current_val;
 		}
 
 		update_option( self::OPTION_MODULES, $sanitized );
@@ -277,20 +321,20 @@ final class Settings {
 		);
 
 		foreach ( $bool_fields as $field ) {
-			$clean[ $field ] = isset( $input[ $field ] ) ? (bool) $input[ $field ] : false;
+			$clean[ $field ] = isset( $input[ $field ] ) ? (bool) $input[ $field ] : (bool) $current[ $field ];
 		}
 
 		$clean['sitemap_items_per_page'] = isset( $input['sitemap_items_per_page'] )
 			? max( 100, min( 5000, absint( $input['sitemap_items_per_page'] ) ) )
-			: $defaults['sitemap_items_per_page'];
+			: $current['sitemap_items_per_page'];
 
 		$clean['monitor_404_retention_days'] = isset( $input['monitor_404_retention_days'] )
 			? max( 1, min( 365, absint( $input['monitor_404_retention_days'] ) ) )
-			: $defaults['monitor_404_retention_days'];
+			: $current['monitor_404_retention_days'];
 
 		$clean['monitor_404_max_rows'] = isset( $input['monitor_404_max_rows'] )
 			? max( 100, min( 10000, absint( $input['monitor_404_max_rows'] ) ) )
-			: $defaults['monitor_404_max_rows'];
+			: $current['monitor_404_max_rows'];
 
 		update_option( self::OPTION_GENERAL, $clean );
 		return $clean;
@@ -349,12 +393,12 @@ final class Settings {
 		);
 
 		foreach ( $bool_fields as $field ) {
-			$clean[ $field ] = isset( $input[ $field ] ) ? (bool) $input[ $field ] : false;
+			$clean[ $field ] = isset( $input[ $field ] ) ? (bool) $input[ $field ] : (bool) $current[ $field ];
 		}
 
 		$clean['twitter_card_type'] = ( isset( $input['twitter_card_type'] ) && in_array( $input['twitter_card_type'], array( 'summary', 'summary_large_image' ), true ) )
 			? $input['twitter_card_type']
-			: 'summary_large_image';
+			: $current['twitter_card_type'];
 
 		$clean['default_social_image'] = isset( $input['default_social_image'] )
 			? esc_url_raw( (string) $input['default_social_image'] )
@@ -386,7 +430,11 @@ final class Settings {
 		}
 
 		if ( isset( $input['gsc_site_url'] ) ) {
-			$clean['gsc_site_url'] = esc_url_raw( (string) $input['gsc_site_url'] );
+			$site_input = trim( (string) $input['gsc_site_url'] );
+			// Domain properties use the "sc-domain:" form, which is not a URL.
+			$clean['gsc_site_url'] = 0 === strpos( $site_input, 'sc-domain:' )
+				? 'sc-domain:' . preg_replace( '/[^a-z0-9.\-]/i', '', substr( $site_input, 10 ) )
+				: esc_url_raw( $site_input );
 		}
 
 		$secret_fields = array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret' );
@@ -400,7 +448,11 @@ final class Settings {
 			}
 		}
 
-		update_option( self::OPTION_INTEGRATIONS, $clean );
+		if ( $clean['gsc_site_url'] !== $current['gsc_site_url'] || $clean['gsc_client_id'] !== $current['gsc_client_id'] ) {
+			delete_transient( 'vsa_seo_gsc_report' );
+		}
+
+		self::save_integrations( $clean );
 		return $clean;
 	}
 

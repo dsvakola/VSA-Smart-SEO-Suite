@@ -142,7 +142,16 @@ final class BreadcrumbsModule implements ModuleInterface {
 				if ( 'post' === $post->post_type ) {
 					$cats = get_the_category( $post->ID );
 					if ( ! empty( $cats ) && ! is_wp_error( $cats ) ) {
-						$primary   = $cats[0];
+						$primary = $cats[0];
+						// Prefer the deepest category (most specific) as the breadcrumb path.
+						$best_depth = -1;
+						foreach ( $cats as $cat_candidate ) {
+							$depth = count( get_ancestors( $cat_candidate->term_id, 'category' ) );
+							if ( $depth > $best_depth ) {
+								$best_depth = $depth;
+								$primary    = $cat_candidate;
+							}
+						}
 						$ancestors = array_reverse( get_ancestors( $primary->term_id, 'category' ) );
 						foreach ( $ancestors as $anc_id ) {
 							$anc_term = get_term( $anc_id, 'category' );
@@ -173,8 +182,40 @@ final class BreadcrumbsModule implements ModuleInterface {
 						);
 					}
 				} else {
+					// WooCommerce products: use the deepest product category as the path.
+					if ( 'product' === $post->post_type && taxonomy_exists( 'product_cat' ) ) {
+						$pcats = get_the_terms( $post->ID, 'product_cat' );
+						if ( is_array( $pcats ) && ! empty( $pcats ) ) {
+							$deepest = $pcats[0];
+							$max     = -1;
+							foreach ( $pcats as $pc ) {
+								$d = count( get_ancestors( $pc->term_id, 'product_cat' ) );
+								if ( $d > $max ) {
+									$max     = $d;
+									$deepest = $pc;
+								}
+							}
+							foreach ( array_reverse( get_ancestors( $deepest->term_id, 'product_cat' ) ) as $anc_id ) {
+								$anc_term = get_term( $anc_id, 'product_cat' );
+								$anc_link = $anc_term instanceof \WP_Term ? get_term_link( $anc_term ) : '';
+								if ( $anc_term instanceof \WP_Term && ! is_wp_error( $anc_link ) ) {
+									$trail[] = array(
+										'label' => $anc_term->name,
+										'url'   => (string) $anc_link,
+									);
+								}
+							}
+							$deep_link = get_term_link( $deepest );
+							if ( ! is_wp_error( $deep_link ) ) {
+								$trail[] = array(
+									'label' => $deepest->name,
+									'url'   => (string) $deep_link,
+								);
+							}
+						}
+					}
 					$pt_obj = get_post_type_object( $post->post_type );
-					if ( $pt_obj && ! empty( $pt_obj->has_archive ) ) {
+					if ( 'product' !== $post->post_type && $pt_obj && ! empty( $pt_obj->has_archive ) ) {
 						$archive_link = get_post_type_archive_link( $post->post_type );
 						if ( $archive_link ) {
 							$trail[] = array(

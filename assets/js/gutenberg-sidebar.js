@@ -10,7 +10,7 @@
 	const editorPkg = wp.editor || wp.editPost;
 	const { PluginSidebar, PluginSidebarMoreMenuItem } = editorPkg;
 	const { ToggleControl, Button, TextControl, SelectControl } = wp.components;
-	const { useSelect, useDispatch, dispatch } = wp.data;
+	const { useSelect, useDispatch, dispatch, select: dataSelect, subscribe } = wp.data;
 	const { useEntityProp } = wp.coreData;
 	const cfg = window.vsaSeoEditorData || {};
 
@@ -90,7 +90,7 @@
 			contentReadability: false
 		});
 
-		const postInfo = useSelect(function (select) {
+		const postSel = useSelect(function (select) {
 			const ed = select('core/editor');
 			const type = ed.getCurrentPostType();
 			const featuredId = ed.getEditedPostAttribute('featured_media');
@@ -106,11 +106,41 @@
 				postType: type || 'post',
 				postTitle: ed.getEditedPostAttribute('title') || '',
 				slug: ed.getEditedPostAttribute('slug') || '',
-				content: ed.getEditedPostContent() || '',
+				dirty: ed.isEditedPostDirty(),
 				excerpt: ed.getEditedPostAttribute('excerpt') || '',
 				featuredUrl: featuredUrl
 			};
 		}, []);
+
+		// Serializing every block is expensive, so the content is refreshed only after the writer pauses typing.
+		const [liveContent, setLiveContent] = useState('');
+		useEffect(function () {
+			let timer = null;
+			let last = null;
+			function refresh() {
+				const c = dataSelect('core/editor').getEditedPostContent() || '';
+				if (c !== last) {
+					last = c;
+					setLiveContent(c);
+				}
+			}
+			refresh();
+			const unsubscribe = subscribe(function () {
+				if (timer) {
+					clearTimeout(timer);
+				}
+				timer = setTimeout(refresh, 600);
+			});
+			return function () {
+				unsubscribe();
+				if (timer) {
+					clearTimeout(timer);
+				}
+			};
+		}, []);
+		const postInfo = useMemo(function () {
+			return Object.assign({}, postSel, { content: liveContent });
+		}, [postSel, liveContent]);
 
 		const [meta, setMeta] = useEntityProp('postType', postInfo.postType, 'meta');
 		const { editPost } = useDispatch('core/editor');
@@ -211,13 +241,14 @@
 		useEffect(function () {
 			const prevSeo = Number(safeMeta._vsa_seo_score || 0);
 			const prevIns = Number(safeMeta._vsa_seo_insights_score || 0);
-			if (prevSeo !== analysis.seoScore || prevIns !== analysis.insightsScore) {
+			// Only sync scores once the post is already being edited, so opening a post never marks it as changed.
+			if (postInfo.dirty && (prevSeo !== analysis.seoScore || prevIns !== analysis.insightsScore)) {
 				setMeta(Object.assign({}, safeMeta, {
 					_vsa_seo_score: analysis.seoScore,
 					_vsa_seo_insights_score: analysis.insightsScore
 				}));
 			}
-		}, [analysis.seoScore, analysis.insightsScore]);
+		}, [analysis.seoScore, analysis.insightsScore, postInfo.dirty]);
 
 		// Keep dual top-toolbar badges mounted and updated.
 		useEffect(function () {

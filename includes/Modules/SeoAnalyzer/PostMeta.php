@@ -108,9 +108,30 @@ final class PostMeta {
 	 * @param int    $object_id Post ID.
 	 * @return bool
 	 */
+	/**
+	 * Whether the current user may edit advanced SEO fields (robots, canonical, schema, redirect).
+	 *
+	 * @return bool
+	 */
+	public static function can_edit_advanced() {
+		return current_user_can( 'vsa_seo_edit_advanced' ) || current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * Saves a meta value, slashing it first so JSON survives WordPress' own unslashing.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $key     Meta key.
+	 * @param mixed  $value   Meta value.
+	 * @return void
+	 */
+	public static function store( $post_id, $key, $value ) {
+		update_post_meta( $post_id, $key, is_string( $value ) ? wp_slash( $value ) : $value );
+	}
+
 	public static function auth_callback( $allowed, $meta_key, $object_id ) {
 		if ( in_array( $meta_key, array( self::KEY_CANONICAL, self::KEY_ROBOTS, self::KEY_ADVANCED_ROBOTS, self::KEY_REDIRECT, self::KEY_SCHEMA ), true ) ) {
-			return current_user_can( 'edit_post', $object_id ) && ( current_user_can( 'vsa_seo_edit_advanced' ) || current_user_can( 'edit_others_posts' ) || current_user_can( 'manage_options' ) );
+			return current_user_can( 'edit_post', $object_id ) && self::can_edit_advanced();
 		}
 		return current_user_can( 'edit_post', $object_id );
 	}

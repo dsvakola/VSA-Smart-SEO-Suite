@@ -65,7 +65,7 @@ final class Variables {
 		$modified_val = '';
 
 		if ( $post ) {
-			$title_val    = get_the_title( $post );
+			$title_val    = self::plain_title( $post );
 			$excerpt_val  = self::build_excerpt( $post );
 			$date_val     = get_the_date( '', $post );
 			$modified_val = get_the_modified_date( '', $post );
@@ -140,7 +140,35 @@ final class Variables {
 	 * @param \WP_Post $post Post object.
 	 * @return string
 	 */
+	/**
+	 * Post title without the "Protected:" / "Private:" prefixes WordPress adds for display.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return string
+	 */
+	private static function plain_title( \WP_Post $post ) {
+		$plain = static function () {
+			return '%s';
+		};
+		add_filter( 'protected_title_format', $plain, 99 );
+		add_filter( 'private_title_format', $plain, 99 );
+		$title = get_the_title( $post );
+		remove_filter( 'protected_title_format', $plain, 99 );
+		remove_filter( 'private_title_format', $plain, 99 );
+		return $title;
+	}
+
 	private static function build_excerpt( \WP_Post $post ) {
+		static $cache = array();
+		$cache_key    = $post->ID . '|' . $post->post_modified_gmt;
+		if ( isset( $cache[ $cache_key ] ) ) {
+			return $cache[ $cache_key ];
+		}
+		$cache[ $cache_key ] = self::compute_excerpt( $post );
+		return $cache[ $cache_key ];
+	}
+
+	private static function compute_excerpt( \WP_Post $post ) {
 		$raw = '' !== trim( (string) $post->post_excerpt )
 			? $post->post_excerpt
 			: wp_strip_all_tags( strip_shortcodes( $post->post_content ) );
