@@ -53,6 +53,24 @@
 		aiResult: ''
 	};
 
+	function vsaCopyText(text, btn) {
+		const done = function () {
+			const old = btn.textContent;
+			btn.textContent = 'Copied!';
+			window.setTimeout(function () { btn.textContent = old; }, 1500);
+		};
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(text).then(done, function () {});
+			return;
+		}
+		const ta = document.createElement('textarea');
+		ta.value = text;
+		document.body.appendChild(ta);
+		ta.select();
+		try { document.execCommand('copy'); done(); } catch (e) { /* ignore */ }
+		document.body.removeChild(ta);
+	}
+
 	function el(tag, attrs, children) {
 		const node = document.createElement(tag);
 		if (attrs) {
@@ -382,10 +400,16 @@
 							}, pair[1]);
 						})),
 						state.aiResult ? el('textarea', {
-							rows: 5,
+							rows: 8,
 							readOnly: true,
 							style: 'width:100%;font-size:12px;'
-						}, state.aiResult) : null
+						}, state.aiResult) : null,
+						state.aiResult ? el('button', {
+							type: 'button',
+							className: 'button button-small',
+							style: 'margin-top:6px;',
+							onClick: function (e) { vsaCopyText(state.aiResult, e.currentTarget); }
+						}, 'Copy as plain text') : null
 					]) : null
 				]),
 				el('div', null, [

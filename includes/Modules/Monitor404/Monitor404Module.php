@@ -108,6 +108,18 @@ final class Monitor404Module implements ModuleInterface {
 			}
 		}
 
+		// Skip requests that are never real broken links (browser/crawler probes), unless a developer opts back in.
+		$probe_path = strtolower( (string) strtok( $path, '?' ) );
+		$ignored    = apply_filters(
+			'vsa_seo_404_ignored_prefixes',
+			array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/wp-admin', '/wp-content/', '/wp-includes/', '/.env', '/.git', '/cgi-bin/', '/favicon', '/apple-touch-icon', '/robots.txt', '/sitemap', '/ads.txt', '/phpmyadmin', '/wp-json' )
+		);
+		foreach ( (array) $ignored as $prefix ) {
+			if ( '' !== $prefix && 0 === strpos( $probe_path, $prefix ) ) {
+				return;
+			}
+		}
+
 		$ref = isset( $_SERVER['HTTP_REFERER'] ) ? esc_url_raw( wp_unslash( $_SERVER['HTTP_REFERER'] ) ) : '';
 		$ua  = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 

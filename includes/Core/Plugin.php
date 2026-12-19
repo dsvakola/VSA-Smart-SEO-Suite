@@ -110,6 +110,13 @@ final class Plugin {
 			}
 		}
 
+		// Remove 404 log entries that are never real broken links (browser/crawler probes).
+		global $wpdb;
+		foreach ( array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/favicon', '/apple-touch-icon', '/.env', '/.git' ) as $probe ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE url LIKE %s', $wpdb->prefix . 'vsa_seo_404_logs', $wpdb->esc_like( $probe ) . '%' ) );
+		}
+
 		// Rebuild rewrite rules and re-index internal links once after an update.
 		delete_option( SitemapModule::OPTION_REWRITE_VER );
 		delete_option( InstantIndexingModule::OPTION_REWRITE_KEY );

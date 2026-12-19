@@ -1194,7 +1194,7 @@
 					h('td', null, String(r.status_code)),
 					h('td', null, String(r.hits || 0)),
 					h('td', null, r.status),
-					h('td', null, [
+					h('td', { className: 'vsa-seo-actions-cell' }, h('div', { className: 'vsa-seo-row-actions' }, [
 						h('button', {
 							type: 'button',
 							className: 'button button-secondary button-small',
@@ -1225,7 +1225,7 @@
 								}
 							}
 						}, 'Delete')
-					])
+					]))
 				]);
 			})
 			: [h('tr', null, [h('td', { colSpan: 7 }, 'No redirects configured yet.')])];
@@ -1395,11 +1395,10 @@
 					h('td', null, String(item.hits || 1)),
 					h('td', null, item.last_seen || ''),
 					h('td', null, item.referrer || '—'),
-					h('td', null, [
+					h('td', { className: 'vsa-seo-actions-cell' }, h('div', { className: 'vsa-seo-row-actions' }, [
 						h('button', {
 							type: 'button',
 							className: 'button button-primary button-small',
-							style: 'margin-right:4px;',
 							onClick: function () {
 								state.quickRedirect = {
 									log_404_id: Number(item.id),
@@ -1423,7 +1422,7 @@
 								}
 							}
 						}, 'Delete')
-					])
+					]))
 				]);
 			})
 			: [h('tr', null, [h('td', { colSpan: 5 }, 'No 404 errors logged yet.')])];
@@ -1685,25 +1684,23 @@
 				])
 			]),
 			h('div', { className: 'vsa-seo-table-wrap' }, [
-				h('table', { className: 'vsa-seo-table' }, [
+				h('table', { className: 'vsa-seo-table vsa-seo-roles-table' }, [
 					h('thead', null, [
 						h('tr', null, [
-							h('th', null, 'Capability')
-						].concat(roleSlugs.map(function (slug) {
-							return h('th', { className: 'is-center' }, state.roles[slug].name);
+							h('th', null, 'Role')
+						].concat(capKeys.map(function (capKey) {
+							return h('th', { className: 'is-center', title: caps[capKey].description }, caps[capKey].label);
 						})))
 					]),
-					h('tbody', null, capKeys.map(function (capKey) {
+					h('tbody', null, roleSlugs.map(function (slug) {
 						return h('tr', null, [
-							h('td', null, [
-								h('strong', null, caps[capKey].label),
-								h('div', { className: 'vsa-seo-help' }, caps[capKey].description)
-							])
-						].concat(roleSlugs.map(function (slug) {
+							h('td', null, h('strong', null, state.roles[slug].name))
+						].concat(capKeys.map(function (capKey) {
 							const locked = slug === 'administrator' && capKey === 'vsa_seo_manage_options';
 							return h('td', { className: 'is-center' }, [
 								h('input', {
 									type: 'checkbox',
+									'aria-label': state.roles[slug].name + ': ' + caps[capKey].label,
 									checked: Boolean(state.roles[slug].caps[capKey]),
 									disabled: locked,
 									onChange: function (e) {
@@ -1749,7 +1746,9 @@
 					alt: 'Vidyasagar Academy Logo',
 					className: 'vsa-seo-credits-logo',
 					width: '104',
-					height: '104'
+					height: '104',
+					loading: 'lazy',
+					decoding: 'async'
 				}),
 				h('div', null, [
 					h('h3', { style: 'margin-top:0;' }, 'VSA Smart SEO Suite'),
