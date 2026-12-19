@@ -53,6 +53,14 @@ final class ModuleCatalog {
 				'ready'       => true,
 				'phase'       => 3,
 			),
+			'related_posts'    => array(
+				'id'          => 'related_posts',
+				'name'        => __( 'Related Posts', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Cards with image, title, short excerpt and Read More below each post, matched by shared categories and/or tags. Shortcode: [vsa_seo_related_posts].', 'vsa-smart-seo-suite' ),
+				'category'    => 'on_page',
+				'ready'       => true,
+				'phase'       => 4,
+			),
 			'sitemap'          => array(
 				'id'          => 'sitemap',
 				'name'        => __( 'XML Sitemaps', 'vsa-smart-seo-suite' ),

@@ -43,6 +43,8 @@ $vsa_seo_options = array(
 	'vsa_seo_modules',
 	'vsa_seo_general',
 	'vsa_seo_titles',
+	'vsa_seo_related',
+	'vsa_seo_related_cache_ver',
 	'vsa_seo_integrations',
 	'vsa_seo_indexnow_log',
 	'vsa_seo_db_version',

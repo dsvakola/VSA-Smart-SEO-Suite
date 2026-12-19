@@ -86,10 +86,11 @@ final class Variables {
 			}
 		} elseif ( $term ) {
 			$title_val = $term->name;
-			if ( 'category' === $term->taxonomy ) {
-				$category_val = $term->name;
-			} elseif ( 'post_tag' === $term->taxonomy ) {
+			if ( 'post_tag' === $term->taxonomy ) {
 				$tag_val = $term->name;
+			} else {
+				// Categories and custom taxonomies (e.g. a "series") all fill %category%.
+				$category_val = $term->name;
 			}
 			$excerpt_val = wp_strip_all_tags( $term->description );
 		} elseif ( $user ) {
@@ -181,5 +182,42 @@ final class Variables {
 			return substr( $raw, 0, 157 ) . '...';
 		}
 		return $raw;
+	}
+
+	/**
+	 * Sanitizes a title/description template without damaging %variables%.
+	 *
+	 * WordPress strips "%ca", "%da" and similar from text because it reads them as
+	 * percent-encoded octets, which turns "%category%" into "tegory%".
+	 *
+	 * @param mixed $value    Raw value.
+	 * @param bool  $multiline Keep line breaks (textarea).
+	 * @return string
+	 */
+	public static function sanitize_template( $value, $multiline = false ) {
+		$marker = "\x1AVSAPCT\x1A";
+		$value  = str_replace( '%', $marker, (string) $value );
+		$value  = $multiline ? sanitize_textarea_field( $value ) : sanitize_text_field( $value );
+		return str_replace( $marker, '%', $value );
+	}
+
+	/**
+	 * Single-line variant, usable as a sanitize callback.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string
+	 */
+	public static function sanitize_template_line( $value ) {
+		return self::sanitize_template( $value, false );
+	}
+
+	/**
+	 * Multi-line variant, usable as a sanitize callback.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string
+	 */
+	public static function sanitize_template_area( $value ) {
+		return self::sanitize_template( $value, true );
 	}
 }

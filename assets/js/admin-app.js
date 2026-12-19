@@ -19,6 +19,7 @@
 		modules: Object.assign({}, cfg.modules || {}),
 		general: Object.assign({}, cfg.general || {}),
 		titles: Object.assign({}, cfg.titles || {}),
+		related: Object.assign({}, cfg.related || {}),
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
@@ -41,6 +42,7 @@
 		modules: JSON.stringify(state.modules),
 		general: JSON.stringify(state.general),
 		titles: JSON.stringify(state.titles),
+		related: JSON.stringify(state.related),
 		integrations: JSON.stringify(state.integrations),
 		roles: JSON.stringify(state.roles)
 	};
@@ -580,6 +582,99 @@
 				])
 			]),
 			buildActionBar('titles', function () { saveSection('titles'); })
+		]);
+	}
+
+	function renderRelatedTab() {
+		const r = state.related;
+		const enabled = Boolean(state.modules.related_posts);
+		const types = Array.isArray(r.post_types) ? r.post_types : ['post'];
+		const matchOpts = [
+			['both', 'Categories and tags (best match first)'],
+			['category', 'Same category only'],
+			['tag', 'Same tags only']
+		];
+
+		function numberRow(key, label, min, max, help) {
+			const id = 'vsa-rel-' + key;
+			return h('div', { className: 'vsa-seo-field' }, [
+				h('label', { for: id }, label),
+				h('div', null, [
+					h('input', {
+						id: id, type: 'number', min: String(min), max: String(max), value: String(r[key] || ''),
+						onInput: function (e) { r[key] = Number(e.target.value); updateSaveButtonState('related'); }
+					}),
+					help ? h('p', { className: 'vsa-seo-help' }, help) : null
+				])
+			]);
+		}
+
+		return h('section', { className: 'vsa-seo-panel' }, [
+			h('div', { className: 'vsa-seo-panel-header' }, [
+				h('div', null, [
+					h('h2', null, 'Related Posts'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Show attractive cards below each post, matched only by shared categories and/or tags. Turn off any related-posts option in your theme first.')
+				])
+			]),
+			h('div', { className: 'vsa-seo-form-grid' }, [
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Status & Matching'),
+					h('div', { className: 'vsa-seo-field' }, [
+						h('label', null, 'Module'),
+						h('div', null, [
+							h('label', { style: 'font-weight:400; display:flex; align-items:center; gap:8px;' }, [
+								h('input', {
+									type: 'checkbox', checked: enabled,
+									onChange: function (e) {
+										state.modules.related_posts = e.target.checked;
+										saveSection('modules');
+									}
+								}),
+								enabled ? 'Related Posts is ON' : 'Related Posts is OFF (tick to switch on)'
+							])
+						])
+					]),
+					h('div', { className: 'vsa-seo-field' }, [
+						h('label', { for: 'vsa-rel-match' }, 'Match posts by'),
+						h('div', null, [
+							h('select', {
+								id: 'vsa-rel-match',
+								onChange: function (e) { r.match_by = e.target.value; updateSaveButtonState('related'); }
+							}, matchOpts.map(function (o) {
+								return h('option', { value: o[0], selected: r.match_by === o[0] }, o[1]);
+							}))
+						])
+					]),
+					checkboxField('related', 'auto_insert', 'Show Automatically', 'Add the cards below the post content (otherwise use the [vsa_seo_related_posts] shortcode).'),
+					h('div', { className: 'vsa-seo-field' }, [
+						h('label', null, 'Show on'),
+						h('div', null, (cfg.postTypes || ['post', 'page']).map(function (pt) {
+							return h('label', { style: 'font-weight:400; display:inline-flex; align-items:center; gap:6px; margin-right:16px;' }, [
+								h('input', {
+									type: 'checkbox', checked: types.indexOf(pt) !== -1,
+									onChange: function (e) {
+										const set = (Array.isArray(r.post_types) ? r.post_types : ['post']).filter(function (x) { return x !== pt; });
+										if (e.target.checked) { set.push(pt); }
+										r.post_types = set;
+										updateSaveButtonState('related');
+									}
+								}),
+								pt
+							]);
+						}))
+					])
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Card Layout'),
+					textField('related', 'heading', 'Section Heading', 'Leave empty to hide the heading.'),
+					numberRow('limit', 'Number of Posts', 1, 12),
+					numberRow('columns', 'Columns (desktop)', 1, 4, 'Tablets show 2 columns and phones show 1.'),
+					numberRow('excerpt_words', 'Excerpt Length (words)', 10, 120),
+					textField('related', 'button_label', 'Button Label'),
+					checkboxField('related', 'show_image', 'Featured Image', 'Show the post image at the top of each card.')
+				])
+			]),
+			buildActionBar('related', function () { saveSection('related'); })
 		]);
 	}
 
@@ -1824,6 +1919,9 @@
 				break;
 			case 'titles':
 				view = renderTitlesTab();
+				break;
+			case 'related':
+				view = renderRelatedTab();
 				break;
 			case 'sitemaps':
 				view = renderSitemapsTab();

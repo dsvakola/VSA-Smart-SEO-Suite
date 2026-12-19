@@ -112,6 +112,15 @@ final class AdminMenu {
 
 		add_submenu_page(
 			self::MENU_SLUG,
+			__( 'Related Posts', 'vsa-smart-seo-suite' ),
+			__( 'Related Posts', 'vsa-smart-seo-suite' ),
+			$cap,
+			self::MENU_SLUG . '&tab=related',
+			array( __CLASS__, 'render_page' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
 			__( 'Sitemaps & IndexNow', 'vsa-smart-seo-suite' ),
 			__( 'Sitemaps & IndexNow', 'vsa-smart-seo-suite' ),
 			$cap,
@@ -201,7 +210,7 @@ final class AdminMenu {
 	 */
 	private static function get_allowed_tabs() {
 		if ( current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' ) ) {
-			return array( 'dashboard', 'wizard', 'general', 'titles', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
+			return array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
 		}
 		$tabs = array();
 		if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
@@ -259,7 +268,7 @@ final class AdminMenu {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard';
-		$allowed    = array( 'dashboard', 'wizard', 'general', 'titles', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
+		$allowed    = array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
 		if ( ! in_array( $active_tab, $allowed, true ) ) {
 			$active_tab = 'dashboard';
 		}
@@ -272,6 +281,7 @@ final class AdminMenu {
 			'wizard'       => __( 'Setup Wizard', 'vsa-smart-seo-suite' ),
 			'general'      => __( 'General Settings', 'vsa-smart-seo-suite' ),
 			'titles'       => __( 'Titles & Meta', 'vsa-smart-seo-suite' ),
+			'related'      => __( 'Related Posts', 'vsa-smart-seo-suite' ),
 			'sitemaps'     => __( 'Sitemaps & IndexNow', 'vsa-smart-seo-suite' ),
 			'redirections' => __( 'Redirections', 'vsa-smart-seo-suite' ),
 			'monitor404'   => __( '404 Monitor', 'vsa-smart-seo-suite' ),

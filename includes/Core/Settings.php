@@ -63,6 +63,7 @@ final class Settings {
 			'redirections'     => true,
 			'monitor_404'      => true,
 			'breadcrumbs'      => true,
+			'related_posts'    => false,
 			'image_seo'        => true,
 			'link_counter'     => true,
 			'content_ai'       => false,
@@ -185,6 +186,70 @@ final class Settings {
 	}
 
 	/**
+	 * Default Related Posts settings.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_related() {
+		return array(
+			'auto_insert'   => true,
+			'match_by'      => 'both',
+			'limit'         => 3,
+			'columns'       => 3,
+			'heading'       => __( 'Related Posts', 'vsa-smart-seo-suite' ),
+			'excerpt_words' => 50,
+			'button_label'  => __( 'Read More', 'vsa-smart-seo-suite' ),
+			'show_image'    => true,
+			'post_types'    => array( 'post' ),
+		);
+	}
+
+	/**
+	 * Gets Related Posts settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_related() {
+		$saved = get_option( 'vsa_seo_related', array() );
+		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::get_default_related() );
+	}
+
+	/**
+	 * Validates and saves Related Posts settings.
+	 *
+	 * @param array<string, mixed> $input Raw input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_related( array $input ) {
+		$cur   = self::get_related();
+		$match = isset( $input['match_by'] ) ? (string) $input['match_by'] : $cur['match_by'];
+
+		$types = $cur['post_types'];
+		if ( isset( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
+			$public = get_post_types( array( 'public' => true ), 'names' );
+			$types  = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), $public ) );
+		}
+
+		$clean = array(
+			'auto_insert'   => isset( $input['auto_insert'] ) ? (bool) $input['auto_insert'] : $cur['auto_insert'],
+			'match_by'      => in_array( $match, array( 'category', 'tag', 'both' ), true ) ? $match : 'both',
+			'limit'         => isset( $input['limit'] ) ? max( 1, min( 12, absint( $input['limit'] ) ) ) : $cur['limit'],
+			'columns'       => isset( $input['columns'] ) ? max( 1, min( 4, absint( $input['columns'] ) ) ) : $cur['columns'],
+			'heading'       => isset( $input['heading'] ) ? sanitize_text_field( (string) $input['heading'] ) : $cur['heading'],
+			'excerpt_words' => isset( $input['excerpt_words'] ) ? max( 10, min( 120, absint( $input['excerpt_words'] ) ) ) : $cur['excerpt_words'],
+			'button_label'  => isset( $input['button_label'] ) ? sanitize_text_field( (string) $input['button_label'] ) : $cur['button_label'],
+			'show_image'    => isset( $input['show_image'] ) ? (bool) $input['show_image'] : $cur['show_image'],
+			'post_types'    => $types ? $types : array( 'post' ),
+		);
+		if ( '' === $clean['button_label'] ) {
+			$clean['button_label'] = __( 'Read More', 'vsa-smart-seo-suite' );
+		}
+		update_option( 'vsa_seo_related', $clean, false );
+		\VSA\SmartSeoSuite\Modules\RelatedPosts\RelatedPostsModule::flush_cache();
+		return self::get_related();
+	}
+
+	/**
 	 * Gets General settings merged with defaults.
 	 *
 	 * @return array<string, mixed>
@@ -291,7 +356,7 @@ final class Settings {
 
 		foreach ( $text_fields as $field ) {
 			$clean[ $field ] = isset( $input[ $field ] )
-				? sanitize_text_field( (string) $input[ $field ] )
+				? Variables::sanitize_template( (string) $input[ $field ] )
 				: $current[ $field ];
 		}
 
@@ -364,7 +429,7 @@ final class Settings {
 
 		foreach ( $text_fields as $field ) {
 			$clean[ $field ] = isset( $input[ $field ] )
-				? sanitize_text_field( (string) $input[ $field ] )
+				? Variables::sanitize_template( (string) $input[ $field ] )
 				: $current[ $field ];
 		}
 
@@ -378,7 +443,7 @@ final class Settings {
 
 		foreach ( $textarea_fields as $field ) {
 			$clean[ $field ] = isset( $input[ $field ] )
-				? sanitize_textarea_field( (string) $input[ $field ] )
+				? Variables::sanitize_template( (string) $input[ $field ], true )
 				: $current[ $field ];
 		}
 

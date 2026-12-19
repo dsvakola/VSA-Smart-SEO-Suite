@@ -17,6 +17,7 @@ use VSA\SmartSeoSuite\Modules\InstantIndexing\InstantIndexingModule;
 use VSA\SmartSeoSuite\Modules\LinkCounter\LinkCounterModule;
 use VSA\SmartSeoSuite\Modules\Monitor404\Monitor404Module;
 use VSA\SmartSeoSuite\Modules\Redirections\RedirectionsModule;
+use VSA\SmartSeoSuite\Modules\RelatedPosts\RelatedPostsModule;
 use VSA\SmartSeoSuite\Modules\Schema\SchemaModule;
 use VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\SeoAnalyzerModule;
@@ -110,6 +111,10 @@ final class Plugin {
 			}
 		}
 
+		if ( '' !== $stored && version_compare( $stored, '1.2.0', '<' ) ) {
+			self::repair_stripped_variables();
+		}
+
 		// Remove 404 log entries that are never real broken links (browser/crawler probes).
 		global $wpdb;
 		foreach ( array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/favicon', '/apple-touch-icon', '/.env', '/.git' ) as $probe ) {
@@ -124,6 +129,35 @@ final class Plugin {
 		Settings::get_integrations(); // Triggers the one-time credential storage migration.
 
 		update_option( 'vsa_seo_version', VSA_SEO_VERSION );
+	}
+
+	/**
+	 * Restores %category% / %date% variables that older versions saved as "tegory%" / "te%".
+	 *
+	 * @return void
+	 */
+	private static function repair_stripped_variables() {
+		$fix = static function ( $value ) {
+			if ( ! is_string( $value ) ) {
+				return $value;
+			}
+			$value = preg_replace( '/(?<![%\w])tegory%/u', '%category%', $value );
+			return preg_replace( '/(?<![%\w])te%/u', '%date%', (string) $value );
+		};
+		$titles = get_option( 'vsa_seo_titles' );
+		if ( is_array( $titles ) ) {
+			update_option( 'vsa_seo_titles', array_map( $fix, $titles ) );
+		}
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$rows = $wpdb->get_results( "SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ('_vsa_seo_title','_vsa_seo_description') AND meta_value LIKE '%tegory%'" );
+		foreach ( (array) $rows as $row ) {
+			$new = $fix( $row->meta_value );
+			if ( $new !== $row->meta_value ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$wpdb->update( $wpdb->postmeta, array( 'meta_value' => $new ), array( 'meta_id' => $row->meta_id ) );
+			}
+		}
 	}
 
 	/**
@@ -152,6 +186,7 @@ final class Plugin {
 		$this->register_module( new SeoAnalyzerModule() );
 		$this->register_module( new SchemaModule() );
 		$this->register_module( new BreadcrumbsModule() );
+		$this->register_module( new RelatedPostsModule() );
 		$this->register_module( new SitemapModule() );
 		$this->register_module( new InstantIndexingModule() );
 		$this->register_module( new ImageSeoModule() );

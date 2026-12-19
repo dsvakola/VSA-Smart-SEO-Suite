@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.1
+Stable tag: 1.2.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -66,6 +66,12 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.2.0 =
+* New: Related Posts module. Cards with featured image, H4 title, short excerpt and Read More, matched by shared categories and/or tags, with its own settings tab and the [vsa_seo_related_posts] shortcode.
+* Improved: Internal link suggestions now combine keyword and title matches, shared categories/tags, pillar content and landing pages across all public post types, ranked by relevance.
+* Fixed: %category% and %date% variables were saved as "tegory%" and "te%" because WordPress strips "%ca"/"%da" as percent-encoding. Saved templates are repaired on upgrade.
+* Fixed: Custom taxonomy archives (for example a "series") now fill the %category% variable.
 
 = 1.1.1 =
 * Fixed: Redirect and Delete buttons stay side by side in the 404 Monitor and Redirections tables.
