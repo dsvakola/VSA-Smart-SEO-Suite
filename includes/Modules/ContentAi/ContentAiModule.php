@@ -145,7 +145,7 @@ final class ContentAiModule implements ModuleInterface {
 
 			return array(
 				'provider' => 'gemini',
-				'text'     => trim( (string) $body['candidates'][0]['content']['parts'][0]['text'] ),
+				'text'     => self::plain_text( (string) $body['candidates'][0]['content']['parts'][0]['text'] ),
 			);
 		}
 
@@ -199,7 +199,7 @@ final class ContentAiModule implements ModuleInterface {
 
 		return array(
 			'provider' => 'openai',
-			'text'     => trim( (string) $body['choices'][0]['message']['content'] ),
+			'text'     => self::plain_text( (string) $body['choices'][0]['message']['content'] ),
 		);
 	}
 
@@ -212,18 +212,46 @@ final class ContentAiModule implements ModuleInterface {
 	 * @param string $snippet Excerpt snippet.
 	 * @return string
 	 */
+	/**
+	 * Converts Markdown-style model output into clean plain text that can be pasted straight into a post.
+	 *
+	 * @param string $text Raw model output.
+	 * @return string
+	 */
+	public static function plain_text( $text ) {
+		$text  = str_replace( array( "\r\n", "\r" ), "\n", (string) $text );
+		$lines = explode( "\n", $text );
+		$out   = array();
+		foreach ( $lines as $line ) {
+			$trim = trim( $line );
+			if ( preg_match( '/^([-*_]\s*){3,}$/', $trim ) ) {
+				continue; // Horizontal rule.
+			}
+			$line = preg_replace( '/^\s{0,3}#{1,6}\s*/', '', $line );          // Heading markers.
+			$line = preg_replace( '/^(\s*)[*+]\s+/', '$1- ', (string) $line );  // Bullets.
+			$line = preg_replace( '/(\*\*|__)(.+?)\1/u', '$2', (string) $line ); // Bold.
+			$line = preg_replace( '/(?<![\w*])\*(?!\s)([^*]+?)\*(?![\w*])/u', '$1', (string) $line ); // Italic.
+			$line = preg_replace( '/`([^`]*)`/', '$1', (string) $line );          // Inline code.
+			$out[] = rtrim( (string) $line );
+		}
+		$text = implode( "\n", $out );
+		$text = preg_replace( "/\n{3,}/", "\n\n", $text );
+		return trim( (string) $text );
+	}
+
 	private static function build_prompt( $task, $title, $keyword, $snippet ) {
-		$ctx = "Title: {$title}\nFocus Keyword: {$keyword}\nContent Snippet: " . substr( $snippet, 0, 800 );
+		$rules = "Reply with plain text only: no Markdown, no # headings, no asterisks, no horizontal rules and no introduction or closing remarks.\n\n";
+		$ctx   = "Title: {$title}\nFocus Keyword: {$keyword}\nContent Snippet: " . substr( $snippet, 0, 800 );
 
 		switch ( $task ) {
 			case 'titles':
-				return "Suggest 5 engaging SEO titles (each under 60 characters) incorporating the focus keyword naturally.\n\n{$ctx}";
+				return $rules . "Suggest 5 engaging SEO titles (each under 60 characters) incorporating the focus keyword naturally.\n\n{$ctx}";
 			case 'description':
-				return "Write 3 compelling meta descriptions (each 135-155 characters) incorporating the focus keyword naturally.\n\n{$ctx}";
+				return $rules . "Write 3 compelling meta descriptions (each 135-155 characters) incorporating the focus keyword naturally.\n\n{$ctx}";
 			case 'faqs':
-				return "Generate 4 helpful FAQ Question & Answer pairs (Q: / A:) relevant to this article.\n\n{$ctx}";
+				return $rules . "Generate 4 helpful FAQ Question & Answer pairs (Q: / A:) relevant to this article.\n\n{$ctx}";
 			default:
-				return "Create a clear H2/H3 SEO article outline for this topic.\n\n{$ctx}";
+				return $rules . "Create a clear H2/H3 SEO article outline for this topic.\n\n{$ctx}";
 		}
 	}
 }

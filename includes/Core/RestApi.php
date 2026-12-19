@@ -305,6 +305,7 @@ final class RestApi {
 				'modules'      => Settings::get_modules(),
 				'general'      => Settings::get_general(),
 				'titles'       => Settings::get_titles(),
+				'related'      => Settings::get_related(),
 				'integrations' => $integrations,
 			)
 		);
@@ -340,6 +341,9 @@ final class RestApi {
 				break;
 			case 'titles':
 				$saved = Settings::update_titles( $data );
+				break;
+			case 'related':
+				$saved = Settings::update_related( $data );
 				break;
 			case 'integrations':
 				$saved = Settings::update_integrations( $data );

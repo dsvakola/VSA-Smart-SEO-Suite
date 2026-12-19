@@ -7,6 +7,7 @@
 
 namespace VSA\SmartSeoSuite\Admin;
 
+use VSA\SmartSeoSuite\Core\Variables;
 use VSA\SmartSeoSuite\Core\RestApi;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
@@ -210,10 +211,10 @@ final class Metabox {
 		$raw = wp_unslash( $_POST['vsa_seo_meta'] );
 
 		if ( isset( $raw['title'] ) ) {
-			PostMeta::store( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( (string) $raw['title'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_TITLE, Variables::sanitize_template( (string) $raw['title'] ) );
 		}
 		if ( isset( $raw['description'] ) ) {
-			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( (string) $raw['description'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, Variables::sanitize_template( (string) $raw['description'], true ) );
 		}
 		if ( isset( $raw['focus_keywords'] ) ) {
 			PostMeta::store( $post_id, PostMeta::KEY_KEYWORDS, PostMeta::sanitize_json_keywords( (string) $raw['focus_keywords'] ) );
@@ -222,7 +223,7 @@ final class Metabox {
 			PostMeta::store( $post_id, PostMeta::KEY_PILLAR, PostMeta::sanitize_bool_flag( $raw['pillar_content'] ) );
 		}
 		if ( isset( $raw['breadcrumb_title'] ) ) {
-			PostMeta::store( $post_id, PostMeta::KEY_BREADCRUMB, sanitize_text_field( (string) $raw['breadcrumb_title'] ) );
+			PostMeta::store( $post_id, PostMeta::KEY_BREADCRUMB, Variables::sanitize_template( (string) $raw['breadcrumb_title'] ) );
 		}
 		if ( isset( $raw['social'] ) ) {
 			PostMeta::store( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( (string) $raw['social'] ) );

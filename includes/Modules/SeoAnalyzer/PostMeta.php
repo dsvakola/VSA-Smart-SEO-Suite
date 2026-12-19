@@ -7,6 +7,7 @@
 
 namespace VSA\SmartSeoSuite\Modules\SeoAnalyzer;
 
+use VSA\SmartSeoSuite\Core\Variables;
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -50,12 +51,12 @@ final class PostMeta {
 		unset( $post_types['attachment'] );
 
 		$string_keys = array(
-			self::KEY_TITLE           => array( 'sanitize' => 'sanitize_text_field' ),
-			self::KEY_DESCRIPTION     => array( 'sanitize' => 'sanitize_textarea_field' ),
+			self::KEY_TITLE           => array( 'sanitize' => array( Variables::class, 'sanitize_template_line' ) ),
+			self::KEY_DESCRIPTION     => array( 'sanitize' => array( Variables::class, 'sanitize_template_area' ) ),
 			self::KEY_KEYWORDS        => array( 'sanitize' => array( __CLASS__, 'sanitize_json_keywords' ) ),
 			self::KEY_PILLAR          => array( 'sanitize' => array( __CLASS__, 'sanitize_bool_flag' ) ),
 			self::KEY_CANONICAL       => array( 'sanitize' => 'esc_url_raw' ),
-			self::KEY_BREADCRUMB      => array( 'sanitize' => 'sanitize_text_field' ),
+			self::KEY_BREADCRUMB      => array( 'sanitize' => array( Variables::class, 'sanitize_template_line' ) ),
 			self::KEY_ROBOTS          => array( 'sanitize' => array( __CLASS__, 'sanitize_json_robots' ) ),
 			self::KEY_ADVANCED_ROBOTS => array( 'sanitize' => array( __CLASS__, 'sanitize_json_advanced_robots' ) ),
 			self::KEY_SOCIAL          => array( 'sanitize' => array( __CLASS__, 'sanitize_json_social' ) ),
@@ -252,11 +253,11 @@ final class PostMeta {
 		}
 
 		$clean = array(
-			'og_title'            => isset( $decoded['og_title'] ) ? sanitize_text_field( (string) $decoded['og_title'] ) : '',
-			'og_description'      => isset( $decoded['og_description'] ) ? sanitize_textarea_field( (string) $decoded['og_description'] ) : '',
+			'og_title'            => isset( $decoded['og_title'] ) ? Variables::sanitize_template( (string) $decoded['og_title'] ) : '',
+			'og_description'      => isset( $decoded['og_description'] ) ? Variables::sanitize_template( (string) $decoded['og_description'], true ) : '',
 			'og_image'            => isset( $decoded['og_image'] ) ? esc_url_raw( (string) $decoded['og_image'] ) : '',
-			'twitter_title'       => isset( $decoded['twitter_title'] ) ? sanitize_text_field( (string) $decoded['twitter_title'] ) : '',
-			'twitter_description' => isset( $decoded['twitter_description'] ) ? sanitize_textarea_field( (string) $decoded['twitter_description'] ) : '',
+			'twitter_title'       => isset( $decoded['twitter_title'] ) ? Variables::sanitize_template( (string) $decoded['twitter_title'] ) : '',
+			'twitter_description' => isset( $decoded['twitter_description'] ) ? Variables::sanitize_template( (string) $decoded['twitter_description'], true ) : '',
 			'twitter_image'       => isset( $decoded['twitter_image'] ) ? esc_url_raw( (string) $decoded['twitter_image'] ) : '',
 			'twitter_card_type'   => $card_val,
 			'twitter_use_fb'      => isset( $decoded['twitter_use_fb'] ) ? (bool) $decoded['twitter_use_fb'] : true,

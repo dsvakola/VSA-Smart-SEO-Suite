@@ -7,6 +7,7 @@
 
 namespace VSA\SmartSeoSuite\Modules\Importer;
 
+use VSA\SmartSeoSuite\Core\Variables;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Database\RedirectRepository;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
@@ -156,12 +157,12 @@ final class ImporterModule {
 	private static function import_rank_math_post( $post_id ) {
 		$title = (string) get_post_meta( $post_id, 'rank_math_title', true );
 		if ( '' !== $title ) {
-			PostMeta::store( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( $title ) );
+			PostMeta::store( $post_id, PostMeta::KEY_TITLE, Variables::sanitize_template( $title ) );
 		}
 
 		$desc = (string) get_post_meta( $post_id, 'rank_math_description', true );
 		if ( '' !== $desc ) {
-			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
+			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, Variables::sanitize_template( $desc, true ) );
 		}
 
 		$kw_raw = (string) get_post_meta( $post_id, 'rank_math_focus_keyword', true );
@@ -236,12 +237,12 @@ final class ImporterModule {
 	private static function import_yoast_post( $post_id ) {
 		$title = self::convert_yoast_vars( (string) get_post_meta( $post_id, '_yoast_wpseo_title', true ) );
 		if ( '' !== $title ) {
-			PostMeta::store( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( $title ) );
+			PostMeta::store( $post_id, PostMeta::KEY_TITLE, Variables::sanitize_template( $title ) );
 		}
 
 		$desc = self::convert_yoast_vars( (string) get_post_meta( $post_id, '_yoast_wpseo_metadesc', true ) );
 		if ( '' !== $desc ) {
-			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
+			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, Variables::sanitize_template( $desc, true ) );
 		}
 
 		$kw = (string) get_post_meta( $post_id, '_yoast_wpseo_focuskw', true );

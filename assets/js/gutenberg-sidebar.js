@@ -5,6 +5,24 @@
 		return;
 	}
 
+	function vsaCopyText(text, btn) {
+		const done = function () {
+			const old = btn.textContent;
+			btn.textContent = 'Copied!';
+			window.setTimeout(function () { btn.textContent = old; }, 1500);
+		};
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(text).then(done, function () {});
+			return;
+		}
+		const ta = document.createElement('textarea');
+		ta.value = text;
+		document.body.appendChild(ta);
+		ta.select();
+		try { document.execCommand('copy'); done(); } catch (e) { /* ignore */ }
+		document.body.removeChild(ta);
+	}
+
 	const { createElement: el, Fragment, useState, useEffect, useMemo } = wp.element;
 	const { registerPlugin } = wp.plugins;
 	const editorPkg = wp.editor || wp.editPost;
@@ -515,11 +533,17 @@
 						}, pair[1]);
 					})),
 					aiResult ? el('textarea', {
-						rows: 5,
+						rows: 8,
 						readOnly: true,
 						style: { width: '100%', fontSize: '12px' },
 						value: aiResult
-					}) : null
+					}) : null,
+					aiResult ? el('button', {
+						type: 'button',
+						className: 'components-button is-secondary is-small',
+						style: { marginTop: '6px' },
+						onClick: function (e) { vsaCopyText(aiResult, e.currentTarget); }
+					}, 'Copy as plain text') : null
 				]) : null
 			]);
 		}

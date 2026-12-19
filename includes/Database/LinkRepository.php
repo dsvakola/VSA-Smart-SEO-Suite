@@ -150,7 +150,7 @@ final class LinkRepository {
 	 * @param int    $limit   Max suggestions.
 	 * @return array<int, array<string, string>>
 	 */
-	public static function get_suggestions( $post_id, $keyword = '', $limit = 6 ) {
+	public static function get_suggestions( $post_id, $keyword = '', $limit = 8 ) {
 		global $wpdb;
 
 		$post_id = absint( $post_id );
@@ -168,44 +168,106 @@ final class LinkRepository {
 		);
 		$exclude = array_merge( array( $post_id ), array_map( 'absint', is_array( $already_linked ) ? $already_linked : array() ) );
 
-		$query_args = array(
-			'post_type'      => array( 'post', 'page' ),
-			'post_status'    => 'publish',
-			'posts_per_page' => min( 50, $limit + count( $exclude ) ),
-			'orderby'        => 'modified',
-			'order'          => 'DESC',
+		$types = get_post_types( array( 'public' => true ), 'names' );
+		unset( $types['attachment'] );
+
+		$keyword = trim( sanitize_text_field( (string) $keyword ) );
+		$title   = (string) get_the_title( $post_id );
+		$stop    = array( 'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'you', 'are', 'how', 'what', 'why', 'now', 'new', 'tips' );
+
+		// Search terms: the focus keyword first, then significant words of the title.
+		$terms = array();
+		if ( '' !== $keyword ) {
+			$terms[] = $keyword;
+		}
+		foreach ( preg_split( '/[^\p{L}\p{N}]+/u', strtolower( $title ) ) as $word ) {
+			if ( '' !== $word && mb_strlen( $word ) > 3 && ! in_array( $word, $stop, true ) ) {
+				$terms[] = $word;
+			}
+		}
+		$terms = array_slice( array_values( array_unique( $terms ) ), 0, 5 );
+
+		$base = array(
+			'post_type'           => array_values( $types ),
+			'post_status'         => 'publish',
+			'post__not_in'        => $exclude,
+			'posts_per_page'      => 12,
+			'orderby'             => 'modified',
+			'order'               => 'DESC',
+			'no_found_rows'       => true,
+			'ignore_sticky_posts' => true,
 		);
 
-		$keyword = sanitize_text_field( (string) $keyword );
-		if ( '' !== $keyword ) {
-			$query_args['s'] = $keyword;
-		} else {
-			$cats = wp_get_post_categories( $post_id );
-			if ( ! empty( $cats ) && ! is_wp_error( $cats ) ) {
-				$query_args['category__in'] = $cats;
+		$scores = array();
+		$posts  = array();
+		$add    = static function ( $found, $points ) use ( &$scores, &$posts ) {
+			foreach ( $found as $p ) {
+				if ( $p instanceof \WP_Post ) {
+					$posts[ $p->ID ]  = $p;
+					$scores[ $p->ID ] = ( $scores[ $p->ID ] ?? 0 ) + $points;
+				}
+			}
+		};
+
+		// 1. Text matches: the keyword (strongest) and each title word.
+		foreach ( $terms as $i => $term ) {
+			$add( get_posts( array_merge( $base, array( 's' => $term ) ) ), 0 === $i && '' !== $keyword ? 6 : 3 );
+		}
+
+		// 2. Shared categories and tags.
+		$cats = wp_get_post_categories( $post_id );
+		$tags = wp_get_post_tags( $post_id, array( 'fields' => 'ids' ) );
+		if ( ! empty( $cats ) && ! is_wp_error( $cats ) ) {
+			$add( get_posts( array_merge( $base, array( 'category__in' => $cats ) ) ), 2 );
+		}
+		if ( ! empty( $tags ) && ! is_wp_error( $tags ) ) {
+			$add( get_posts( array_merge( $base, array( 'tag__in' => $tags ) ) ), 2 );
+		}
+
+		// 3. Pillar content is always worth linking to.
+		$add(
+			get_posts(
+				array_merge(
+					$base,
+					array(
+						'meta_key'   => '_vsa_seo_pillar_content', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+						'meta_value' => '1', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+					)
+				)
+			),
+			5
+		);
+
+		// 4. Landing pages whose title contains one of the terms (e.g. a "Software" hub page).
+		foreach ( $posts as $id => $p ) {
+			$low = strtolower( $p->post_title );
+			foreach ( $terms as $term ) {
+				if ( false !== strpos( $low, strtolower( $term ) ) ) {
+					$scores[ $id ] += 4;
+				}
+			}
+			if ( 'page' === $p->post_type ) {
+				$scores[ $id ] += 1;
 			}
 		}
 
-		$posts = get_posts( $query_args );
-
-		// Fallback to recent published posts if keyword search yielded none.
-		if ( empty( $posts ) && '' !== $keyword ) {
-			unset( $query_args['s'] );
-			$posts = get_posts( $query_args );
+		// Last resort so the list is never empty on a brand-new site.
+		if ( empty( $posts ) ) {
+			$add( get_posts( $base ), 1 );
 		}
 
+		arsort( $scores );
 		$suggestions = array();
-		foreach ( $posts as $p ) {
-			if ( $p instanceof \WP_Post && ! in_array( $p->ID, $exclude, true ) ) {
-				$suggestions[] = array(
-					'id'    => (string) $p->ID,
-					'title' => get_the_title( $p ),
-					'url'   => (string) get_permalink( $p ),
-					'type'  => $p->post_type,
-				);
-				if ( count( $suggestions ) >= $limit ) {
-					break;
-				}
+		foreach ( array_keys( $scores ) as $id ) {
+			$p             = $posts[ $id ];
+			$suggestions[] = array(
+				'id'    => (string) $p->ID,
+				'title' => get_the_title( $p ),
+				'url'   => (string) get_permalink( $p ),
+				'type'  => $p->post_type,
+			);
+			if ( count( $suggestions ) >= $limit ) {
+				break;
 			}
 		}
 

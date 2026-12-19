@@ -600,3 +600,36 @@
 		grid-template-columns: 1fr;
 	}
 }
+
+/* Row action buttons stay side by side */
+.vsa-seo-actions-cell {
+	white-space: nowrap;
+}
+
+.vsa-seo-row-actions {
+	display: flex;
+	flex-wrap: nowrap;
+	gap: 6px;
+	align-items: center;
+}
+
+.vsa-seo-row-actions .button {
+	margin: 0;
+	white-space: nowrap;
+}
+
+/* Role matrix fits the page width: no horizontal scrolling */
+.vsa-seo-roles-table {
+	table-layout: fixed;
+}
+
+.vsa-seo-roles-table th,
+.vsa-seo-roles-table td {
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.vsa-seo-roles-table th:first-child,
+.vsa-seo-roles-table td:first-child {
+	width: 18%;
+}
