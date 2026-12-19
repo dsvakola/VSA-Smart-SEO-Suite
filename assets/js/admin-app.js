@@ -1216,6 +1216,109 @@
 		]);
 	}
 
+	function copyText(text, btn) {
+		const done = function () {
+			if (btn) {
+				const old = btn.textContent;
+				btn.textContent = 'Copied!';
+				window.setTimeout(function () { btn.textContent = old; }, 1500);
+			}
+		};
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(text).then(done, function () {});
+		} else {
+			const ta = document.createElement('textarea');
+			ta.value = text;
+			document.body.appendChild(ta);
+			ta.select();
+			try { document.execCommand('copy'); done(); } catch (e) { /* ignore */ }
+			document.body.removeChild(ta);
+		}
+	}
+
+	function gscLink(href, label) {
+		return h('a', { href: href, target: '_blank', rel: 'noopener noreferrer' }, label);
+	}
+
+	async function connectGoogle() {
+		if (state.isSaving) {
+			return;
+		}
+		if (!state.integrations.gsc_client_id || !state.integrations.gsc_client_secret) {
+			showNotice('Please paste your Client ID and Client Secret first (steps 4 and 5).', true);
+			return;
+		}
+		state.isSaving = true;
+		render();
+		try {
+			if (!state.modules.search_console) {
+				state.modules.search_console = true;
+				const m = await apiPost('settings', { section: 'modules', data: state.modules });
+				if (m && m.data) { state.modules = Object.assign({}, m.data); }
+				snapshots.modules = JSON.stringify(state.modules);
+			}
+			const res = await apiPost('settings', { section: 'integrations', data: state.integrations });
+			if (res && res.data) { state.integrations = Object.assign({}, res.data); }
+			snapshots.integrations = JSON.stringify(state.integrations);
+			const auth = await apiGet('gsc/auth-url');
+			if (auth && auth.url) {
+				window.location.href = auth.url;
+				return;
+			}
+			showNotice('Could not start the Google sign-in. Please check the Client ID.', true);
+		} catch (err) {
+			showNotice(err.message || cfg.i18n.error, true);
+		} finally {
+			state.isSaving = false;
+			render();
+		}
+	}
+
+	function renderGscSetupGuide() {
+		const redirect = cfg.gscRedirect || '';
+		const step = function (n, title, body) {
+			return h('li', { style: 'margin:0 0 14px 0;' }, [
+				h('strong', null, 'Step ' + n + ': ' + title),
+				h('div', { style: 'margin-top:4px;' }, body)
+			]);
+		};
+
+		return h('div', { className: 'vsa-seo-section-card' }, [
+			h('h3', null, 'Connect Google Search Console (free, about 10 minutes, one time)'),
+			h('p', null, 'You already use Search Console, so your data is ready. Google only asks each website to create its own free access key so this plugin can read it. It does not cost anything, and you do not need to enable billing or enter a card.'),
+			h('ol', { style: 'margin:16px 0 0 0;padding:0;list-style:none;' }, [
+				step(1, 'Create a project', ['Open ', gscLink('https://console.cloud.google.com/projectcreate', 'Create project'), ', sign in with the Google account that owns your Search Console, give it any name (for example "My Website SEO") and click Create. Skip any offer of a free trial or billing.']),
+				step(2, 'Turn on the Search Console API', ['Open ', gscLink('https://console.cloud.google.com/apis/library/searchconsole.googleapis.com', 'Google Search Console API'), ' and click Enable.']),
+				step(3, 'Set up the consent screen', ['Open ', gscLink('https://console.cloud.google.com/apis/credentials/consent', 'OAuth consent screen'), '. Choose External, enter an app name and your email, and save. Under Test users, add your own Google email. The app can stay in Testing mode.']),
+				step(4, 'Create the access key', [
+					'Open ', gscLink('https://console.cloud.google.com/apis/credentials', 'Credentials'), ', click Create credentials, then OAuth client ID, and choose Web application. Under Authorized redirect URIs click Add URI and paste this address:',
+					h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;' }, [
+						h('code', { style: 'word-break:break-all;' }, redirect),
+						h('button', { type: 'button', className: 'button button-secondary', onClick: function (e) { copyText(redirect, e.currentTarget); } }, 'Copy')
+					]),
+					h('div', { style: 'margin-top:6px;' }, 'Click Create. Google shows a Client ID and a Client Secret.')
+				]),
+				step(5, 'Paste them here', [
+					textField('integrations', 'gsc_client_id', 'Client ID', ''),
+					textField('integrations', 'gsc_client_secret', 'Client Secret', '', 'password'),
+					textField('integrations', 'gsc_site_url', 'Your property', 'Use the exact property shown in Search Console, for example https://example.com/ or sc-domain:example.com.')
+				]),
+				step(6, 'Connect', [
+					h('button', { type: 'button', className: 'button button-primary', disabled: state.isSaving, onClick: connectGoogle }, state.isSaving ? 'Please wait...' : 'Save and connect with Google'),
+					h('div', { className: 'vsa-seo-help', style: 'margin-top:6px;' }, 'Google may show "This app isn\'t verified". Click Advanced, then Go to your app (unsafe). This is your own app, so it is safe.')
+				])
+			]),
+			h('details', { style: 'margin-top:12px;' }, [
+				h('summary', null, 'Something went wrong?'),
+				h('ul', { style: 'margin:8px 0 0 18px;list-style:disc;' }, [
+					h('li', null, '"redirect_uri_mismatch": the address in step 4 must match exactly, with no spaces or missing parts.'),
+					h('li', null, '"access_denied" or "app not verified": add your email under Test users (step 3), then try again.'),
+					h('li', null, '"No data" or "permission" error: your property must be the exact one in Search Console, and the signed-in Google account must own it.')
+				])
+			])
+		]);
+	}
+
 	const ISO3_TO_ISO2 = {ind:'IN',usa:'US',gbr:'GB',can:'CA',aus:'AU',are:'AE',sau:'SA',pak:'PK',bgd:'BD',lka:'LK',npl:'NP',sgp:'SG',mys:'MY',idn:'ID',phl:'PH',tha:'TH',vnm:'VN',chn:'CN',jpn:'JP',kor:'KR',hkg:'HK',twn:'TW',deu:'DE',fra:'FR',ita:'IT',esp:'ES',prt:'PT',nld:'NL',bel:'BE',che:'CH',aut:'AT',swe:'SE',nor:'NO',dnk:'DK',fin:'FI',irl:'IE',pol:'PL',rou:'RO',ukr:'UA',rus:'RU',tur:'TR',isr:'IL',irn:'IR',irq:'IQ',egy:'EG',zaf:'ZA',nga:'NG',ken:'KE',gha:'GH',eth:'ET',mar:'MA',dza:'DZ',tun:'TN',bra:'BR',arg:'AR',mex:'MX',col:'CO',chl:'CL',per:'PE',ven:'VE',nzl:'NZ',qat:'QA',kwt:'KW',omn:'OM',bhr:'BH',jor:'JO',lbn:'LB',mmr:'MM',khm:'KH',afg:'AF',uzb:'UZ',kaz:'KZ',grc:'GR',hun:'HU',cze:'CZ',bgr:'BG',srb:'RS',hrv:'HR',svk:'SK',ltu:'LT',lva:'LV',est:'EE',mus:'MU'};
 
 	function renderAnalyticsTab() {
@@ -1274,28 +1377,7 @@
 			]),
 			state.gscReport.loading ? h('p', null, 'Loading Search Console data...') : null,
 			state.gscReport.error ? h('div', { className: 'notice notice-warning inline' }, [h('p', null, state.gscReport.error)]) : null,
-			!state.gscReport.loading && !connected ? h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Connect Your Google Cloud OAuth App'),
-				h('p', null, '1. Configure your Google OAuth Client ID, Client Secret, and Verified Property URL under the "Content AI & GSC (BYOK)" tab.'),
-				h('p', null, [
-					'2. Add this Authorized Redirect URI in Google Cloud Console: ',
-					h('code', null, cfg.gscRedirect || '')
-				]),
-				h('button', {
-					type: 'button',
-					className: 'button button-primary',
-					onClick: async function () {
-						try {
-							const res = await apiGet('gsc/auth-url');
-							if (res && res.url) {
-								window.location.href = res.url;
-							}
-						} catch (err) {
-							showNotice(err.message || cfg.i18n.error, true);
-						}
-					}
-				}, 'Authorize with Google Search Console')
-			]) : null,
+			!state.gscReport.loading && !connected ? renderGscSetupGuide() : null,
 			connected && rep.summary && !state.gscReport.loading ? h('div', null, [
 				h('div', { className: 'vsa-seo-module-grid', style: 'margin-bottom:18px;' }, [
 					statCard('Total Clicks', rep.summary.clicks, rep.previous ? rep.previous.clicks : null, '#1d4ed8', false),
@@ -2045,6 +2127,18 @@
 		root.appendChild(view);
 	}
 
+	(function () {
+		const q = new URLSearchParams(window.location.search);
+		const flag = q.get('vsa_gsc');
+		const gerr = q.get('error');
+		if (flag === 'connected') {
+			showNotice('Google Search Console connected. Loading your statistics...', false);
+		} else if (flag === 'error') {
+			showNotice('Google could not connect. Please check your Client ID, Client Secret and redirect address (see "Something went wrong?").', true);
+		} else if (gerr === 'access_denied') {
+			showNotice('Access was not granted. Add your Google email as a Test user in step 3 and try again.', true);
+		}
+	}());
 	bindTabNavigation();
 	render();
 	// Warm the importer detection in the background so the Import tab opens instantly.

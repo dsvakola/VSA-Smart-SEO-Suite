@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -68,6 +68,9 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.3.1 =
+* New: Guided Search Console setup on the Statistics page: six plain steps with direct links, a Copy button for the redirect address, credential fields and a single "Save and connect with Google" button, plus troubleshooting hints and friendly messages after returning from Google.
 
 = 1.3.0 =
 * New: Website Statistics page (Search Console): 7/28/90-day ranges, change versus the previous period, clicks and impressions charts, top queries, top pages, devices and countries.
