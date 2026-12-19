@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.3.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -51,6 +51,8 @@ All external integrations in VSA Smart SEO Suite are **strictly optional (opt-in
    * Only used when you configure your own Google Cloud OAuth 2.0 Client ID and Secret and authorize your site to view clicks, impressions, CTR, and average position inside the WordPress dashboard.
    * Terms & Privacy: [https://policies.google.com/privacy](https://policies.google.com/privacy)
 
+Full policy: https://github.com/dsvakola/VSA-Smart-SEO-Suite/blob/main/privacy-policy.md
+
 == Installation ==
 
 1. Upload the `vsa-smart-seo-suite` folder to `/wp-content/plugins/` or install via the WordPress Plugins screen.
@@ -66,6 +68,11 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.3.0 =
+* New: Website Statistics page (Search Console): 7/28/90-day ranges, change versus the previous period, clicks and impressions charts, top queries, top pages, devices and countries.
+* Fixed: Average position is now taken from Google's own total instead of an average of daily values.
+* Added: privacy-policy.md and a link on the Credits tab.
 
 = 1.2.1 =
 * Fixed: Post sitemaps listed sticky (often old) posts first; entries are now ordered by last modification, newest first.

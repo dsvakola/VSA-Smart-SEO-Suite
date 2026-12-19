@@ -514,7 +514,7 @@ final class Settings {
 		}
 
 		if ( $clean['gsc_site_url'] !== $current['gsc_site_url'] || $clean['gsc_client_id'] !== $current['gsc_client_id'] ) {
-			delete_transient( 'vsa_seo_gsc_report' );
+			\VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule::clear_cache();
 		}
 
 		self::save_integrations( $clean );

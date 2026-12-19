@@ -19,4 +19,5 @@ Zero paid subscriptions, zero feature paywalls, and zero upgrade nags.
 
 - Support: `softinquiry@vsa.edu.in`
 - Website: [https://vsa.edu.in/](https://vsa.edu.in/)
+- Privacy: [privacy-policy.md](privacy-policy.md)
 - License: [GPLv3 or later](https://www.gnu.org/licenses/gpl-3.0.html)

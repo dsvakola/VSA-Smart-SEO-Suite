@@ -170,7 +170,7 @@ final class SearchConsoleModule implements ModuleInterface {
 					$cfg['gsc_refresh_token'] = sanitize_text_field( (string) $body['refresh_token'] );
 				}
 				Settings::save_integrations( $cfg );
-				delete_transient( self::CACHE_REPORT );
+				self::clear_cache();
 			}
 		}
 
@@ -199,15 +199,52 @@ final class SearchConsoleModule implements ModuleInterface {
 		$cfg['gsc_refresh_token'] = '';
 		$cfg['gsc_token_expires'] = 0;
 		Settings::save_integrations( $cfg );
-		delete_transient( self::CACHE_REPORT );
+		self::clear_cache();
 	}
 
 	/**
-	 * Fetches 28-day GSC Search Analytics metrics + top queries (cached 6 hours).
+	 * Clears every cached report range.
 	 *
+	 * @return void
+	 */
+	public static function clear_cache() {
+		delete_transient( self::CACHE_REPORT );
+		foreach ( array( 7, 28, 90 ) as $d ) {
+			delete_transient( self::CACHE_REPORT . '_' . $d );
+		}
+	}
+
+	/**
+	 * Converts Search Analytics rows into a plain list keyed by the first dimension.
+	 *
+	 * @param array<string, mixed>|\WP_Error $res   API response.
+	 * @param string                         $label Key name for the dimension value.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function rows_to_list( $res, $label ) {
+		$out = array();
+		if ( is_wp_error( $res ) || empty( $res['rows'] ) || ! is_array( $res['rows'] ) ) {
+			return $out;
+		}
+		foreach ( $res['rows'] as $row ) {
+			$out[] = array(
+				$label        => isset( $row['keys'][0] ) ? (string) $row['keys'][0] : '',
+				'clicks'      => (int) ( isset( $row['clicks'] ) ? $row['clicks'] : 0 ),
+				'impressions' => (int) ( isset( $row['impressions'] ) ? $row['impressions'] : 0 ),
+				'ctr'         => round( ( (float) ( isset( $row['ctr'] ) ? $row['ctr'] : 0 ) ) * 100, 2 ),
+				'position'    => round( (float) ( isset( $row['position'] ) ? $row['position'] : 0 ), 1 ),
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Fetches Search Console statistics for a date range, compared with the previous period (cached 6 hours).
+	 *
+	 * @param int $days Range length: 7, 28 or 90.
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	public static function fetch_report() {
+	public static function fetch_report( $days = 28 ) {
 		if ( ! Settings::is_module_enabled( 'search_console' ) ) {
 			return new \WP_Error(
 				'vsa_seo_gsc_disabled',
@@ -223,7 +260,9 @@ final class SearchConsoleModule implements ModuleInterface {
 			);
 		}
 
-		$cached = get_transient( self::CACHE_REPORT );
+		$days   = in_array( (int) $days, array( 7, 28, 90 ), true ) ? (int) $days : 28;
+		$key    = self::CACHE_REPORT . '_' . $days;
+		$cached = get_transient( $key );
 		if ( is_array( $cached ) ) {
 			return $cached;
 		}
@@ -233,90 +272,64 @@ final class SearchConsoleModule implements ModuleInterface {
 			return $token;
 		}
 
-		$cfg        = Settings::get_integrations();
-		$site_url   = '' !== trim( (string) $cfg['gsc_site_url'] ) ? trim( (string) $cfg['gsc_site_url'] ) : home_url( '/' );
-		$end_date   = gmdate( 'Y-m-d', time() - ( 2 * DAY_IN_SECONDS ) );
-		$start_date = gmdate( 'Y-m-d', time() - ( 30 * DAY_IN_SECONDS ) );
-		$endpoint   = 'https://www.googleapis.com/webmasters/v3/sites/' . rawurlencode( $site_url ) . '/searchAnalytics/query';
+		$cfg      = Settings::get_integrations();
+		$site_url = '' !== trim( (string) $cfg['gsc_site_url'] ) ? trim( (string) $cfg['gsc_site_url'] ) : home_url( '/' );
+		$endpoint = 'https://www.googleapis.com/webmasters/v3/sites/' . rawurlencode( $site_url ) . '/searchAnalytics/query';
 
-		$daily_res = self::query_gsc(
-			$endpoint,
-			$token,
-			array(
-				'startDate'  => $start_date,
-				'endDate'    => $end_date,
-				'dimensions' => array( 'date' ),
-				'rowLimit'   => 30,
-			)
+		// Search Console data lags by about two days.
+		$end        = time() - ( 2 * DAY_IN_SECONDS );
+		$start      = $end - ( ( $days - 1 ) * DAY_IN_SECONDS );
+		$prev_end   = $start - DAY_IN_SECONDS;
+		$prev_start = $prev_end - ( ( $days - 1 ) * DAY_IN_SECONDS );
+		$cur        = array(
+			'startDate' => gmdate( 'Y-m-d', $start ),
+			'endDate'   => gmdate( 'Y-m-d', $end ),
 		);
-		if ( is_wp_error( $daily_res ) ) {
-			return $daily_res;
-		}
-
-		$query_res = self::query_gsc(
-			$endpoint,
-			$token,
-			array(
-				'startDate'  => $start_date,
-				'endDate'    => $end_date,
-				'dimensions' => array( 'query' ),
-				'rowLimit'   => 15,
-			)
+		$prev       = array(
+			'startDate' => gmdate( 'Y-m-d', $prev_start ),
+			'endDate'   => gmdate( 'Y-m-d', $prev_end ),
 		);
 
-		$daily        = array();
-		$total_clicks = 0;
-		$total_imp    = 0;
-		$pos_sum      = 0.0;
-
-		if ( ! empty( $daily_res['rows'] ) && is_array( $daily_res['rows'] ) ) {
-			foreach ( $daily_res['rows'] as $row ) {
-				$c             = (int) ( isset( $row['clicks'] ) ? $row['clicks'] : 0 );
-				$i             = (int) ( isset( $row['impressions'] ) ? $row['impressions'] : 0 );
-				$p             = (float) ( isset( $row['position'] ) ? $row['position'] : 0 );
-				$total_clicks += $c;
-				$total_imp    += $i;
-				$pos_sum      += $p;
-
-				$daily[] = array(
-					'date'        => isset( $row['keys'][0] ) ? (string) $row['keys'][0] : '',
-					'clicks'      => $c,
-					'impressions' => $i,
-					'ctr'         => round( ( (float) ( isset( $row['ctr'] ) ? $row['ctr'] : 0 ) ) * 100, 2 ),
-					'position'    => round( $p, 1 ),
-				);
-			}
+		$totals_cur = self::query_gsc( $endpoint, $token, $cur );
+		if ( is_wp_error( $totals_cur ) ) {
+			return $totals_cur;
 		}
+		$totals_prev = self::query_gsc( $endpoint, $token, $prev );
+		$daily_res   = self::query_gsc( $endpoint, $token, array_merge( $cur, array( 'dimensions' => array( 'date' ), 'rowLimit' => 100 ) ) );
+		$query_res   = self::query_gsc( $endpoint, $token, array_merge( $cur, array( 'dimensions' => array( 'query' ), 'rowLimit' => 25 ) ) );
+		$page_res    = self::query_gsc( $endpoint, $token, array_merge( $cur, array( 'dimensions' => array( 'page' ), 'rowLimit' => 25 ) ) );
+		$device_res  = self::query_gsc( $endpoint, $token, array_merge( $cur, array( 'dimensions' => array( 'device' ), 'rowLimit' => 5 ) ) );
+		$country_res = self::query_gsc( $endpoint, $token, array_merge( $cur, array( 'dimensions' => array( 'country' ), 'rowLimit' => 10 ) ) );
 
-		$queries = array();
-		if ( ! is_wp_error( $query_res ) && ! empty( $query_res['rows'] ) && is_array( $query_res['rows'] ) ) {
-			foreach ( $query_res['rows'] as $row ) {
-				$queries[] = array(
-					'query'       => isset( $row['keys'][0] ) ? (string) $row['keys'][0] : '',
-					'clicks'      => (int) ( isset( $row['clicks'] ) ? $row['clicks'] : 0 ),
-					'impressions' => (int) ( isset( $row['impressions'] ) ? $row['impressions'] : 0 ),
-					'ctr'         => round( ( (float) ( isset( $row['ctr'] ) ? $row['ctr'] : 0 ) ) * 100, 2 ),
-					'position'    => round( (float) ( isset( $row['position'] ) ? $row['position'] : 0 ), 1 ),
-				);
-			}
-		}
+		$summarize = static function ( $res ) {
+			$row = ( is_array( $res ) && ! empty( $res['rows'][0] ) ) ? $res['rows'][0] : array();
+			return array(
+				'clicks'      => (int) ( isset( $row['clicks'] ) ? $row['clicks'] : 0 ),
+				'impressions' => (int) ( isset( $row['impressions'] ) ? $row['impressions'] : 0 ),
+				'ctr'         => round( ( (float) ( isset( $row['ctr'] ) ? $row['ctr'] : 0 ) ) * 100, 2 ),
+				'position'    => round( (float) ( isset( $row['position'] ) ? $row['position'] : 0 ), 1 ),
+			);
+		};
 
-		$days_cnt = max( 1, count( $daily ) );
-		$report   = array(
+		$report = array(
 			'connected'   => true,
 			'siteUrl'     => $site_url,
 			'redirectUri' => self::get_redirect_uri(),
-			'summary'     => array(
-				'clicks'      => $total_clicks,
-				'impressions' => $total_imp,
-				'ctr'         => $total_imp > 0 ? round( ( $total_clicks / $total_imp ) * 100, 2 ) : 0,
-				'position'    => round( $pos_sum / $days_cnt, 1 ),
+			'days'        => $days,
+			'range'       => array(
+				'start' => $cur['startDate'],
+				'end'   => $cur['endDate'],
 			),
-			'daily'       => $daily,
-			'queries'     => $queries,
+			'summary'     => $summarize( $totals_cur ),
+			'previous'    => $summarize( is_wp_error( $totals_prev ) ? array() : $totals_prev ),
+			'daily'       => self::rows_to_list( $daily_res, 'date' ),
+			'queries'     => self::rows_to_list( $query_res, 'query' ),
+			'pages'       => self::rows_to_list( $page_res, 'page' ),
+			'devices'     => self::rows_to_list( $device_res, 'device' ),
+			'countries'   => self::rows_to_list( $country_res, 'country' ),
 		);
 
-		set_transient( self::CACHE_REPORT, $report, 6 * HOUR_IN_SECONDS );
+		set_transient( $key, $report, 6 * HOUR_IN_SECONDS );
 		return $report;
 	}
 

@@ -790,8 +790,11 @@ final class RestApi {
 	 *
 	 * @return \WP_REST_Response|\WP_Error
 	 */
-	public static function gsc_report() {
-		$report = SearchConsoleModule::fetch_report();
+	public static function gsc_report( \WP_REST_Request $request ) {
+		if ( $request->get_param( 'refresh' ) ) {
+			SearchConsoleModule::clear_cache();
+		}
+		$report = SearchConsoleModule::fetch_report( absint( $request->get_param( 'days' ) ) );
 		if ( is_wp_error( $report ) ) {
 			return $report;
 		}

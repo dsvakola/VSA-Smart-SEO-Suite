@@ -68,7 +68,7 @@ final class AdminMenu {
 				add_submenu_page( self::MENU_SLUG, __( '404 Monitor', 'vsa-smart-seo-suite' ), __( '404 Monitor', 'vsa-smart-seo-suite' ), 'vsa_seo_manage_redirects', self::MENU_SLUG . '&tab=monitor404', array( __CLASS__, 'render_page' ) );
 			}
 			if ( current_user_can( 'vsa_seo_view_analytics' ) && Settings::is_module_enabled( 'search_console' ) ) {
-				add_submenu_page( self::MENU_SLUG, __( 'Search Console Analytics', 'vsa-smart-seo-suite' ), __( 'Analytics (GSC)', 'vsa-smart-seo-suite' ), 'vsa_seo_view_analytics', self::MENU_SLUG . '&tab=analytics', array( __CLASS__, 'render_page' ) );
+				add_submenu_page( self::MENU_SLUG, __( 'Search Console Analytics', 'vsa-smart-seo-suite' ), __( 'Statistics (GSC)', 'vsa-smart-seo-suite' ), 'vsa_seo_view_analytics', self::MENU_SLUG . '&tab=analytics', array( __CLASS__, 'render_page' ) );
 			}
 			return;
 		}
@@ -177,7 +177,7 @@ final class AdminMenu {
 			add_submenu_page(
 				self::MENU_SLUG,
 				__( 'Search Console Analytics', 'vsa-smart-seo-suite' ),
-				__( 'Analytics (GSC)', 'vsa-smart-seo-suite' ),
+				__( 'Statistics (GSC)', 'vsa-smart-seo-suite' ),
 				$an_cap,
 				self::MENU_SLUG . '&tab=analytics',
 				array( __CLASS__, 'render_page' )
@@ -285,7 +285,7 @@ final class AdminMenu {
 			'sitemaps'     => __( 'Sitemaps & IndexNow', 'vsa-smart-seo-suite' ),
 			'redirections' => __( 'Redirections', 'vsa-smart-seo-suite' ),
 			'monitor404'   => __( '404 Monitor', 'vsa-smart-seo-suite' ),
-			'analytics'    => __( 'Analytics (GSC)', 'vsa-smart-seo-suite' ),
+			'analytics'    => __( 'Statistics (GSC)', 'vsa-smart-seo-suite' ),
 			'integrations' => __( 'Content AI & GSC (BYOK)', 'vsa-smart-seo-suite' ),
 			'import'       => __( 'Import & Export', 'vsa-smart-seo-suite' ),
 			'roles'        => __( 'Role Manager', 'vsa-smart-seo-suite' ),

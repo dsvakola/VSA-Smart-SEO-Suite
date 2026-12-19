@@ -34,6 +34,8 @@
 		importDetect: null,
 		importStatus: { running: false, progress: 0, message: '' },
 		gscReport: { loaded: false, loading: false, data: null, error: '' },
+		gscDays: 28,
+		gscForceRefresh: false,
 		isSaving: false,
 		lastFocusedInput: null
 	};
@@ -1134,7 +1136,8 @@
 		state.gscReport.error = '';
 		render();
 		try {
-			const res = await apiGet('gsc/report');
+			const res = await apiGet('gsc/report?days=' + state.gscDays + (state.gscForceRefresh ? '&refresh=1' : ''));
+			state.gscForceRefresh = false;
 			state.gscReport = { loaded: true, loading: false, data: res, error: '' };
 		} catch (err) {
 			state.gscReport = { loaded: true, loading: false, data: null, error: err.message || cfg.i18n.error };
@@ -1142,34 +1145,78 @@
 		render();
 	}
 
-	function renderGscSvgChart(daily) {
+	function fmtNum(n) {
+		return Number(n || 0).toLocaleString();
+	}
+
+	function renderGscSvgChart(daily, metric, color) {
 		const w = 720;
-		const hgt = 180;
-		const pad = 24;
+		const hgt = 190;
+		const padL = 44;
+		const padR = 16;
+		const padT = 14;
+		const padB = 28;
 		if (!Array.isArray(daily) || daily.length < 2) {
-			return h('p', { className: 'vsa-seo-help' }, 'Not enough daily Search Console data yet to plot trend.');
+			return h('p', { className: 'vsa-seo-help' }, 'Not enough daily Search Console data yet to plot a trend.');
 		}
-		const maxClicks = Math.max(1, Math.max.apply(null, daily.map(function (d) { return Number(d.clicks || 0); })));
-		const stepX = (w - pad * 2) / (daily.length - 1);
-		const pts = daily.map(function (d, idx) {
-			const x = Math.round(pad + idx * stepX);
-			const y = Math.round(hgt - pad - ((Number(d.clicks || 0) / maxClicks) * (hgt - pad * 2)));
-			return x + ',' + y;
-		}).join(' ');
+		const vals = daily.map(function (d) { return Number(d[metric] || 0); });
+		const maxV = Math.max(1, Math.max.apply(null, vals));
+		const stepX = (w - padL - padR) / (daily.length - 1);
+		const yOf = function (v) { return Math.round(hgt - padB - (v / maxV) * (hgt - padT - padB)); };
+		const pts = vals.map(function (v, i) { return Math.round(padL + i * stepX) + ',' + yOf(v); }).join(' ');
 
-		const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + hgt, style: 'width:100%;max-width:720px;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' }, [
-			svgEl('line', { x1: pad, y1: hgt - pad, x2: w - pad, y2: hgt - pad, stroke: '#cbd5e1', 'stroke-width': 1 }),
-			svgEl('polyline', { fill: 'none', stroke: '#1d4ed8', 'stroke-width': 3, points: pts })
-		]);
-
-		daily.forEach(function (d, idx) {
-			const x = Math.round(pad + idx * stepX);
-			const y = Math.round(hgt - pad - ((Number(d.clicks || 0) / maxClicks) * (hgt - pad * 2)));
-			svg.appendChild(svgEl('circle', { cx: x, cy: y, r: 3.5, fill: '#1d4ed8' }));
+		const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + hgt, role: 'img', 'aria-label': metric + ' per day', style: 'width:100%;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' }, []);
+		[0, 0.5, 1].forEach(function (f) {
+			const y = yOf(maxV * f);
+			svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: w - padR, y2: y, stroke: '#e2e8f0', 'stroke-width': 1 }));
+			const t = svgEl('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#64748b' }, []);
+			t.textContent = fmtNum(Math.round(maxV * f));
+			svg.appendChild(t);
 		});
-
+		svg.appendChild(svgEl('polygon', { fill: color, 'fill-opacity': 0.08, points: padL + ',' + (hgt - padB) + ' ' + pts + ' ' + Math.round(padL + (daily.length - 1) * stepX) + ',' + (hgt - padB) }));
+		svg.appendChild(svgEl('polyline', { fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', points: pts }));
+		[0, Math.floor((daily.length - 1) / 2), daily.length - 1].forEach(function (i) {
+			const t = svgEl('text', { x: Math.round(padL + i * stepX), y: hgt - 8, 'text-anchor': i === 0 ? 'start' : (i === daily.length - 1 ? 'end' : 'middle'), 'font-size': 11, fill: '#64748b' }, []);
+			t.textContent = daily[i].date;
+			svg.appendChild(t);
+		});
+		daily.forEach(function (d, i) {
+			const dot = svgEl('circle', { cx: Math.round(padL + i * stepX), cy: yOf(vals[i]), r: daily.length > 40 ? 2 : 3.5, fill: color }, []);
+			const tip = svgEl('title', {}, []);
+			tip.textContent = d.date + ': ' + fmtNum(vals[i]);
+			dot.appendChild(tip);
+			svg.appendChild(dot);
+		});
 		return svg;
 	}
+
+	function statCard(label, value, prev, color, lowerIsBetter, suffix) {
+		let delta = null;
+		if (prev !== null && prev !== undefined && Number(prev) > 0) {
+			const pct = ((Number(value) - Number(prev)) / Number(prev)) * 100;
+			const good = lowerIsBetter ? pct < 0 : pct > 0;
+			delta = h('span', { style: 'font-size:12px;font-weight:600;margin-left:8px;color:' + (Math.abs(pct) < 0.05 ? '#64748b' : (good ? '#15803d' : '#b91c1c')) }, (pct > 0 ? '\u25B2 ' : (pct < 0 ? '\u25BC ' : '')) + Math.abs(pct).toFixed(1) + '%');
+		}
+		return h('div', { className: 'vsa-seo-section-card' }, [
+			h('div', { className: 'vsa-seo-help' }, label),
+			h('div', null, [h('strong', { style: 'font-size:24px;color:' + color + ';' }, (typeof value === 'number' && !suffix ? fmtNum(value) : String(value)) + (suffix || '')), delta]),
+			h('div', { className: 'vsa-seo-help' }, prev !== null && prev !== undefined ? 'Previous: ' + (suffix ? prev + suffix : fmtNum(prev)) : '')
+		]);
+	}
+
+	function statTable(title, cols, rows, empty) {
+		return h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+			h('h3', null, title),
+			rows.length ? h('div', { className: 'vsa-seo-table-wrap' }, [
+				h('table', { className: 'vsa-seo-table' }, [
+					h('thead', null, [h('tr', null, cols.map(function (c) { return h('th', null, c); }))]),
+					h('tbody', null, rows.map(function (r) { return h('tr', null, r.map(function (cell) { return h('td', null, cell); })); }))
+				])
+			]) : h('p', { className: 'vsa-seo-help' }, empty || 'No data for this period.')
+		]);
+	}
+
+	const ISO3_TO_ISO2 = {ind:'IN',usa:'US',gbr:'GB',can:'CA',aus:'AU',are:'AE',sau:'SA',pak:'PK',bgd:'BD',lka:'LK',npl:'NP',sgp:'SG',mys:'MY',idn:'ID',phl:'PH',tha:'TH',vnm:'VN',chn:'CN',jpn:'JP',kor:'KR',hkg:'HK',twn:'TW',deu:'DE',fra:'FR',ita:'IT',esp:'ES',prt:'PT',nld:'NL',bel:'BE',che:'CH',aut:'AT',swe:'SE',nor:'NO',dnk:'DK',fin:'FI',irl:'IE',pol:'PL',rou:'RO',ukr:'UA',rus:'RU',tur:'TR',isr:'IL',irn:'IR',irq:'IQ',egy:'EG',zaf:'ZA',nga:'NG',ken:'KE',gha:'GH',eth:'ET',mar:'MA',dza:'DZ',tun:'TN',bra:'BR',arg:'AR',mex:'MX',col:'CO',chl:'CL',per:'PE',ven:'VE',nzl:'NZ',qat:'QA',kwt:'KW',omn:'OM',bhr:'BH',jor:'JO',lbn:'LB',mmr:'MM',khm:'KH',afg:'AF',uzb:'UZ',kaz:'KZ',grc:'GR',hun:'HU',cze:'CZ',bgr:'BG',srb:'RS',hrv:'HR',svk:'SK',ltu:'LT',lva:'LV',est:'EE',mus:'MU'};
 
 	function renderAnalyticsTab() {
 		if (!state.gscReport.loaded && !state.gscReport.loading) {
@@ -1178,18 +1225,41 @@
 
 		const rep = state.gscReport.data;
 		const connected = rep && rep.connected;
+		const origin = window.location.origin;
+		let regionNames = null;
+		try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { regionNames = null; }
+
+		const rangeBtns = [7, 28, 90].map(function (d) {
+			return h('button', {
+				type: 'button',
+				className: 'button ' + (state.gscDays === d ? 'button-primary' : 'button-secondary'),
+				onClick: function () {
+					if (state.gscDays !== d) {
+						state.gscDays = d;
+						state.gscReport.loaded = false;
+						loadGscReport();
+					}
+				}
+			}, 'Last ' + d + ' days');
+		});
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Google Search Console Analytics (BYO OAuth)'),
-					h('p', { className: 'vsa-seo-panel-desc' }, '28-day Clicks, Impressions, CTR, Average Position, and Top Search Queries rendered locally with zero external chart CDNs.')
+					h('h2', null, 'Website Statistics (Google Search Console)'),
+					h('p', { className: 'vsa-seo-panel-desc' }, connected && rep.range
+						? 'Search performance from ' + rep.range.start + ' to ' + rep.range.end + ', compared with the previous ' + rep.days + ' days. Search Console data lags by about two days.'
+						: 'Clicks, impressions, CTR, average position, top queries, top pages, devices and countries, rendered locally with no external chart libraries.')
 				]),
-				connected ? h('div', { style: 'display:flex;gap:8px;' }, [
+				connected ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, rangeBtns.concat([
 					h('button', {
 						type: 'button',
 						className: 'button button-secondary',
-						onClick: function () { state.gscReport.loaded = false; loadGscReport(); }
+						onClick: function () {
+							state.gscForceRefresh = true;
+							state.gscReport.loaded = false;
+							loadGscReport();
+						}
 					}, 'Refresh'),
 					h('button', {
 						type: 'button',
@@ -1200,7 +1270,7 @@
 							loadGscReport();
 						}
 					}, 'Disconnect')
-				]) : null
+				])) : null
 			]),
 			state.gscReport.loading ? h('p', null, 'Loading Search Console data...') : null,
 			state.gscReport.error ? h('div', { className: 'notice notice-warning inline' }, [h('p', null, state.gscReport.error)]) : null,
@@ -1226,37 +1296,40 @@
 					}
 				}, 'Authorize with Google Search Console')
 			]) : null,
-			connected && rep.summary ? h('div', null, [
+			connected && rep.summary && !state.gscReport.loading ? h('div', null, [
 				h('div', { className: 'vsa-seo-module-grid', style: 'margin-bottom:18px;' }, [
-					h('div', { className: 'vsa-seo-section-card' }, [h('div', { className: 'vsa-seo-help' }, 'Total Clicks (28d)'), h('strong', { style: 'font-size:24px;color:#1d4ed8;' }, String(rep.summary.clicks))]),
-					h('div', { className: 'vsa-seo-section-card' }, [h('div', { className: 'vsa-seo-help' }, 'Total Impressions (28d)'), h('strong', { style: 'font-size:24px;color:#0f172a;' }, String(rep.summary.impressions))]),
-					h('div', { className: 'vsa-seo-section-card' }, [h('div', { className: 'vsa-seo-help' }, 'Avg CTR / Avg Position'), h('strong', { style: 'font-size:20px;color:#15803d;' }, rep.summary.ctr + '% / #' + rep.summary.position)])
+					statCard('Total Clicks', rep.summary.clicks, rep.previous ? rep.previous.clicks : null, '#1d4ed8', false),
+					statCard('Total Impressions', rep.summary.impressions, rep.previous ? rep.previous.impressions : null, '#0f172a', false),
+					statCard('Average CTR', rep.summary.ctr, rep.previous ? rep.previous.ctr : null, '#15803d', false, '%'),
+					statCard('Average Position', rep.summary.position, rep.previous ? rep.previous.position : null, '#b45309', true)
 				]),
 				h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-					h('h3', null, 'Daily Organic Clicks Trend (Local SVG Chart)'),
-					renderGscSvgChart(rep.daily || [])
+					h('h3', null, 'Clicks per Day'),
+					renderGscSvgChart(rep.daily || [], 'clicks', '#1d4ed8')
 				]),
-				h('div', { className: 'vsa-seo-table-wrap' }, [
-					h('table', { className: 'vsa-seo-table' }, [
-						h('thead', null, [
-							h('tr', null, [
-								h('th', null, 'Top Query'),
-								h('th', null, 'Clicks'),
-								h('th', null, 'Impressions'),
-								h('th', null, 'CTR'),
-								h('th', null, 'Avg Position')
-							])
-						]),
-						h('tbody', null, (rep.queries || []).map(function (q) {
-							return h('tr', null, [
-								h('td', null, q.query),
-								h('td', null, String(q.clicks)),
-								h('td', null, String(q.impressions)),
-								h('td', null, q.ctr + '%'),
-								h('td', null, String(q.position))
-							]);
-						}))
-					])
+				h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+					h('h3', null, 'Impressions per Day'),
+					renderGscSvgChart(rep.daily || [], 'impressions', '#0f766e')
+				]),
+				statTable('Top Search Queries', ['Query', 'Clicks', 'Impressions', 'CTR', 'Avg Position'], (rep.queries || []).map(function (q) {
+					return [q.query, fmtNum(q.clicks), fmtNum(q.impressions), q.ctr + '%', String(q.position)];
+				})),
+				statTable('Top Pages', ['Page', 'Clicks', 'Impressions', 'CTR', 'Avg Position'], (rep.pages || []).map(function (pg) {
+					const path = String(pg.page || '').replace(origin, '') || '/';
+					return [h('a', { href: pg.page, target: '_blank', rel: 'noopener noreferrer' }, path), fmtNum(pg.clicks), fmtNum(pg.impressions), pg.ctr + '%', String(pg.position)];
+				})),
+				h('div', { className: 'vsa-seo-form-grid' }, [
+					statTable('Devices', ['Device', 'Clicks', 'Impressions', 'CTR'], (rep.devices || []).map(function (dv) {
+						const name = String(dv.device || '').toLowerCase();
+						return [name.charAt(0).toUpperCase() + name.slice(1), fmtNum(dv.clicks), fmtNum(dv.impressions), dv.ctr + '%'];
+					})),
+					statTable('Top Countries', ['Country', 'Clicks', 'Impressions', 'CTR'], (rep.countries || []).map(function (c) {
+						const code = String(c.country || '').toUpperCase();
+						let name = code;
+						const iso2 = code.length === 3 ? (ISO3_TO_ISO2[code.toLowerCase()] || '') : code;
+						try { name = regionNames && iso2 ? (regionNames.of(iso2) || code) : code; } catch (e) { name = code; }
+						return [name, fmtNum(c.clicks), fmtNum(c.impressions), c.ctr + '%'];
+					}))
 				])
 			]) : null
 		]);
@@ -1871,6 +1944,10 @@
 						h('li', null, [
 							h('strong', null, 'GitHub Repository: '),
 							h('a', { href: 'https://github.com/dsvakola/VSA-Smart-SEO-Suite', target: '_blank', rel: 'noopener noreferrer' }, 'https://github.com/dsvakola/VSA-Smart-SEO-Suite')
+						]),
+						h('li', null, [
+							h('strong', null, 'Privacy Policy: '),
+							h('a', { href: 'https://github.com/dsvakola/VSA-Smart-SEO-Suite/blob/main/privacy-policy.md', target: '_blank', rel: 'noopener noreferrer' }, 'privacy-policy.md')
 						]),
 						h('li', null, [
 							h('strong', null, 'Support Email: '),
