@@ -69,6 +69,13 @@ final class LinkCounterModule implements ModuleInterface {
 	 */
 	public function boot() {
 		add_action( 'save_post', array( $this, 'index_post_links' ), 20, 2 );
+		add_action( 'before_delete_post', array( LinkRepository::class, 'delete_post_links' ) );
+		add_action( 'vsa_seo_links_reindex', array( __CLASS__, 'reindex_batch' ) );
+
+		// One-time background re-scan so existing content gets link counts without re-saving every post.
+		if ( ! get_option( 'vsa_seo_links_reindexed' ) && ! wp_next_scheduled( 'vsa_seo_links_reindex' ) ) {
+			wp_schedule_single_event( time() + 60, 'vsa_seo_links_reindex' );
+		}
 	}
 
 	/**
@@ -100,6 +107,46 @@ final class LinkCounterModule implements ModuleInterface {
 	 * @param string $html Post HTML content.
 	 * @return array<int, array<string, mixed>>
 	 */
+	/**
+	 * Re-indexes links for one batch of published posts, then reschedules itself until done.
+	 *
+	 * @return void
+	 */
+	public static function reindex_batch() {
+		$offset = (int) get_option( 'vsa_seo_links_reindex_offset', 0 );
+		$types  = array_values( array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) ) );
+		$ids    = get_posts(
+			array(
+				'post_type'              => $types,
+				'post_status'            => 'publish',
+				'posts_per_page'         => 50,
+				'offset'                 => $offset,
+				'orderby'                => 'ID',
+				'order'                  => 'ASC',
+				'fields'                 => 'ids',
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+				'update_post_meta_cache' => false,
+			)
+		);
+
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+			if ( $post instanceof \WP_Post ) {
+				LinkRepository::replace_post_links( $id, self::extract_links_from_html( (string) $post->post_content ) );
+			}
+		}
+
+		if ( count( $ids ) < 50 ) {
+			delete_option( 'vsa_seo_links_reindex_offset' );
+			update_option( 'vsa_seo_links_reindexed', '1', false );
+			return;
+		}
+
+		update_option( 'vsa_seo_links_reindex_offset', $offset + 50, false );
+		wp_schedule_single_event( time() + 30, 'vsa_seo_links_reindex' );
+	}
+
 	public static function extract_links_from_html( $html ) {
 		if ( '' === $html || false === stripos( $html, '<a' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
 			return array();
@@ -119,8 +166,17 @@ final class LinkCounterModule implements ModuleInterface {
 			$rel      = strtolower( (string) $tags->get_attribute( 'rel' ) );
 			$nofollow = false !== strpos( $rel, 'nofollow' );
 
-			if ( 0 === strpos( $href, '/' ) ) {
+			if ( 0 === strpos( $href, '//' ) ) {
+				// Protocol-relative URL: compare its host with the site host.
+				$abs_url     = set_url_scheme( $href, (string) wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) );
+				$link_host   = preg_replace( '/^www\./', '', strtolower( (string) wp_parse_url( $abs_url, PHP_URL_HOST ) ) );
+				$is_internal = '' !== $link_host && $link_host === $site_host;
+			} elseif ( 0 === strpos( $href, '/' ) ) {
 				$abs_url     = home_url( $href );
+				$is_internal = true;
+			} elseif ( ! preg_match( '#^[a-z][a-z0-9+.\-]*:#i', $href ) ) {
+				// Relative link without a leading slash (e.g. "contact/"): resolve against the site root.
+				$abs_url     = home_url( '/' . ltrim( $href, '/' ) );
 				$is_internal = true;
 			} else {
 				$abs_url     = $href;

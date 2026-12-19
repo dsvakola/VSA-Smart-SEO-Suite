@@ -108,15 +108,17 @@ final class ContentAiModule implements ModuleInterface {
 			}
 			$endpoint = sprintf(
 				// phpcs:ignore PluginCheck.CodeAnalysis.AIProvider.DirectIntegration -- Opt-in BYOK Gemini integration supporting WP 6.2+ without external provider plugins.
-				'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s',
-				rawurlencode( $model ),
-				rawurlencode( $key )
+				'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent',
+				rawurlencode( $model )
 			);
 			$response = wp_remote_post(
 				$endpoint,
 				array(
 					'timeout' => 20,
-					'headers' => array( 'Content-Type' => 'application/json' ),
+					'headers' => array(
+						'Content-Type'   => 'application/json',
+						'x-goog-api-key' => $key,
+					),
 					'body'    => wp_json_encode(
 						array(
 							'contents' => array(

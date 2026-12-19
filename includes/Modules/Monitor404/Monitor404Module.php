@@ -7,6 +7,7 @@
 
 namespace VSA\SmartSeoSuite\Modules\Monitor404;
 
+use VSA\SmartSeoSuite\Core\Cron;
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Database\Log404Repository;
@@ -110,6 +111,13 @@ final class Monitor404Module implements ModuleInterface {
 		$ref = isset( $_SERVER['HTTP_REFERER'] ) ? esc_url_raw( wp_unslash( $_SERVER['HTTP_REFERER'] ) ) : '';
 		$ua  = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 
-		Log404Repository::record( $path, $ref, $ua );
+		// Log the path only: random query strings would otherwise create unlimited unique rows.
+		$log_path = (string) strtok( $path, '?' );
+		Log404Repository::record( '' !== $log_path ? $log_path : $path, $ref, $ua );
+
+		// Cheap occasional prune keeps the table within its row cap between daily cron runs.
+		if ( 1 === wp_rand( 1, 200 ) ) {
+			Cron::prune_404_logs();
+		}
 	}
 }

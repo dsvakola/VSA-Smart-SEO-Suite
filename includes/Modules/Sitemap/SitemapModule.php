@@ -9,6 +9,7 @@ namespace VSA\SmartSeoSuite\Modules\Sitemap;
 
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Core\Settings;
+use VSA\SmartSeoSuite\Modules\Redirections\RedirectionsModule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -21,6 +22,7 @@ final class SitemapModule implements ModuleInterface {
 	 * Option tracking rewrite rule registration for sitemaps.
 	 */
 	public const OPTION_REWRITE_VER = 'vsa_seo_sitemap_rewrite_ver';
+	public const OPTION_CACHE_VER   = 'vsa_seo_sitemap_cache_ver';
 
 	/**
 	 * Returns module ID.
@@ -80,7 +82,7 @@ final class SitemapModule implements ModuleInterface {
 		add_filter( 'robots_txt', array( __CLASS__, 'filter_robots_txt' ), 10, 2 );
 
 		// Cache invalidation on content changes.
-		add_action( 'save_post', array( __CLASS__, 'clear_cache' ) );
+		add_action( 'save_post', array( __CLASS__, 'clear_cache_on_save' ), 10, 2 );
 		add_action( 'delete_post', array( __CLASS__, 'clear_cache' ) );
 		add_action( 'created_term', array( __CLASS__, 'clear_cache' ) );
 		add_action( 'edited_term', array( __CLASS__, 'clear_cache' ) );
@@ -141,6 +143,13 @@ final class SitemapModule implements ModuleInterface {
 	 * @return void
 	 */
 	public static function handle_request() {
+		// Core's wp-sitemap.xml is disabled; send visitors and crawlers to the VSA sitemap index.
+		$req = RedirectionsModule::get_relative_request_path();
+		if ( '/wp-sitemap.xml' === strtok( $req, '?' ) ) {
+			wp_safe_redirect( home_url( '/sitemap_index.xml' ), 301 );
+			exit;
+		}
+
 		$is_xsl = get_query_var( 'vsa_seo_sitemap_xsl' );
 		if ( $is_xsl ) {
 			SitemapRenderer::output_xsl();
@@ -153,8 +162,15 @@ final class SitemapModule implements ModuleInterface {
 		}
 
 		$page = max( 1, absint( get_query_var( 'vsa_seo_sitemap_page' ) ) );
-		SitemapRenderer::output_xml( $type, $page );
-		exit;
+		if ( SitemapRenderer::output_xml( $type, $page ) ) {
+			exit;
+		}
+
+		// Unknown sitemap type: let WordPress render its normal 404 page.
+		global $wp_query;
+		$wp_query->set_404();
+		status_header( 404 );
+		nocache_headers();
 	}
 
 	/**
@@ -163,16 +179,34 @@ final class SitemapModule implements ModuleInterface {
 	 * @return void
 	 */
 	public static function clear_cache() {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->query(
-			$wpdb->prepare(
-				'DELETE FROM %i WHERE option_name LIKE %s OR option_name LIKE %s',
-				$wpdb->options,
-				$wpdb->esc_like( '_transient_vsa_seo_sm_' ) . '%',
-				$wpdb->esc_like( '_transient_timeout_vsa_seo_sm_' ) . '%'
-			)
-		);
+		// Bumping a version stamp invalidates every cached sitemap, and works with external object caches.
+		update_option( self::OPTION_CACHE_VER, (string) microtime( true ), true );
+	}
+
+	/**
+	 * Cache invalidation for save_post that ignores revisions and autosaves.
+	 *
+	 * @param int      $post_id Post ID.
+	 * @param \WP_Post $post    Post object.
+	 * @return void
+	 */
+	public static function clear_cache_on_save( $post_id, $post = null ) {
+		if ( wp_is_post_revision( $post_id ) || wp_is_post_autosave( $post_id ) ) {
+			return;
+		}
+		if ( $post instanceof \WP_Post && 'auto-draft' === $post->post_status ) {
+			return;
+		}
+		self::clear_cache();
+	}
+
+	/**
+	 * Returns the current cache version stamp.
+	 *
+	 * @return string
+	 */
+	public static function cache_version() {
+		return (string) get_option( self::OPTION_CACHE_VER, '0' );
 	}
 
 	/**

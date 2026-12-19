@@ -20,6 +20,23 @@ global $wpdb;
 
 // Clear scheduled cron hooks.
 wp_clear_scheduled_hook( 'vsa_seo_daily_maintenance' );
+wp_clear_scheduled_hook( 'vsa_seo_links_reindex' );
+
+// Remove plugin capabilities from every role.
+$vsa_seo_caps = array( 'vsa_seo_manage_options', 'vsa_seo_edit_advanced', 'vsa_seo_manage_redirects', 'vsa_seo_view_analytics', 'vsa_seo_use_ai' );
+foreach ( wp_roles()->role_names as $vsa_seo_role_slug => $vsa_seo_role_name ) {
+	$vsa_seo_role = get_role( $vsa_seo_role_slug );
+	if ( $vsa_seo_role ) {
+		foreach ( $vsa_seo_caps as $vsa_seo_cap ) {
+			$vsa_seo_role->remove_cap( $vsa_seo_cap );
+		}
+	}
+}
+
+// Remove cached transients.
+delete_transient( 'vsa_seo_active_pattern_redirects' );
+delete_transient( 'vsa_seo_active_exact_redirects' );
+delete_transient( 'vsa_seo_gsc_report' );
 
 // Delete plugin options.
 $vsa_seo_options = array(
@@ -30,6 +47,13 @@ $vsa_seo_options = array(
 	'vsa_seo_indexnow_log',
 	'vsa_seo_db_version',
 	'vsa_seo_wizard_completed',
+	'vsa_seo_secrets',
+	'vsa_seo_version',
+	'vsa_seo_sitemap_rewrite_ver',
+	'vsa_seo_sitemap_cache_ver',
+	'vsa_seo_indexnow_rewrite_key',
+	'vsa_seo_links_reindexed',
+	'vsa_seo_links_reindex_offset',
 );
 
 foreach ( $vsa_seo_options as $vsa_seo_option ) {
@@ -59,6 +83,10 @@ $vsa_seo_meta_keys = array(
 	'_vsa_seo_schema',
 	'_vsa_seo_social',
 	'_vsa_seo_score',
+	'_vsa_seo_advanced_robots',
+	'_vsa_seo_breadcrumb_title',
+	'_vsa_seo_insights_score',
+	'_vsa_seo_redirect',
 );
 
 foreach ( $vsa_seo_meta_keys as $vsa_seo_meta_key ) {

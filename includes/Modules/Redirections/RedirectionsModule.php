@@ -113,7 +113,8 @@ final class RedirectionsModule implements ModuleInterface {
 
 		// Prevent self-redirect loop.
 		$dest_path = wp_parse_url( $dest, PHP_URL_PATH );
-		if ( is_string( $dest_path ) && untrailingslashit( $dest_path ) === untrailingslashit( $request_path ) ) {
+		$req_path  = (string) strtok( $request_path, '?' );
+		if ( is_string( $dest_path ) && untrailingslashit( $dest_path ) === untrailingslashit( $req_path ) && ! wp_parse_url( $dest, PHP_URL_QUERY ) ) {
 			return;
 		}
 
@@ -157,7 +158,13 @@ final class RedirectionsModule implements ModuleInterface {
 
 		$new_url = (string) get_permalink( $post_after );
 		// Derive old URL by cloning post_before with its previous post_name.
-		$old_url = str_replace( '/' . $post_after->post_name, '/' . $post_before->post_name, $new_url );
+		$needle  = '/' . $post_after->post_name;
+		$last    = strrpos( $new_url, $needle );
+		if ( false === $last ) {
+			return;
+		}
+		// Replace only the last occurrence so a slug repeated elsewhere in the URL is untouched.
+		$old_url = substr( $new_url, 0, $last ) . '/' . $post_before->post_name . substr( $new_url, $last + strlen( $needle ) );
 		if ( $old_url === $new_url ) {
 			return;
 		}
@@ -167,6 +174,15 @@ final class RedirectionsModule implements ModuleInterface {
 		if ( '' !== $home_path && 0 === strpos( $old_path, $home_path ) ) {
 			$old_path = substr( $old_path, strlen( $home_path ) );
 		}
+
+		// Drop any rule that already redirects away from the new URL (e.g. a slug reverted to an older value),
+		// and replace an existing rule for the old URL, so redirect chains and loops cannot form.
+		$new_path = (string) wp_parse_url( $new_url, PHP_URL_PATH );
+		if ( '' !== $home_path && 0 === strpos( $new_path, $home_path ) ) {
+			$new_path = substr( $new_path, strlen( $home_path ) );
+		}
+		RedirectRepository::delete_by_source( $new_path );
+		RedirectRepository::delete_by_source( $old_path );
 
 		RedirectRepository::create(
 			array(

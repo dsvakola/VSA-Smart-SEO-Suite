@@ -40,20 +40,41 @@ final class LinkRepository {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->delete( $table, array( 'post_id' => $post_id ), array( '%d' ) );
 
+		$rows = array();
 		foreach ( $links as $link ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-			$wpdb->insert(
-				$table,
-				array(
-					'post_id'        => $post_id,
-					'target_post_id' => absint( isset( $link['target_post_id'] ) ? $link['target_post_id'] : 0 ),
-					'target_url'     => substr( esc_url_raw( (string) $link['target_url'] ), 0, 500 ),
-					'link_type'      => 'external' === $link['link_type'] ? 'external' : 'internal',
-					'is_nofollow'    => ! empty( $link['is_nofollow'] ) ? 1 : 0,
-				),
-				array( '%d', '%d', '%s', '%s', '%d' )
+			$rows[] = $wpdb->prepare(
+				'(%d, %d, %s, %s, %d)',
+				$post_id,
+				absint( isset( $link['target_post_id'] ) ? $link['target_post_id'] : 0 ),
+				substr( esc_url_raw( (string) $link['target_url'] ), 0, 500 ),
+				'external' === $link['link_type'] ? 'external' : 'internal',
+				! empty( $link['is_nofollow'] ) ? 1 : 0
 			);
 		}
+
+		// Insert in chunks with one query per chunk instead of one per link.
+		foreach ( array_chunk( $rows, 100 ) as $chunk ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Rows are individually prepared above.
+			$wpdb->query( $wpdb->prepare( 'INSERT INTO %i (post_id, target_post_id, target_url, link_type, is_nofollow) VALUES ', $table ) . implode( ',', $chunk ) );
+		}
+	}
+
+	/**
+	 * Removes all link rows for a deleted post (outgoing, and incoming references).
+	 *
+	 * @param int $post_id Post ID.
+	 * @return void
+	 */
+	public static function delete_post_links( $post_id ) {
+		global $wpdb;
+		$post_id = absint( $post_id );
+		if ( ! $post_id ) {
+			return;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->delete( self::table(), array( 'post_id' => $post_id ), array( '%d' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->update( self::table(), array( 'target_post_id' => 0 ), array( 'target_post_id' => $post_id ), array( '%d' ), array( '%d' ) );
 	}
 
 	/**

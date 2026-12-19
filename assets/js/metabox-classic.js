@@ -601,15 +601,24 @@
 		root.appendChild(body);
 	}
 
+	// Re-analysing on every keystroke is wasteful; wait until the writer pauses.
+	let renderTimer = null;
+	function scheduleRender() {
+		if (renderTimer) {
+			window.clearTimeout(renderTimer);
+		}
+		renderTimer = window.setTimeout(render, 500);
+	}
+
 	const titleInput = document.getElementById('title');
 	const contentInput = document.getElementById('content');
-	if (titleInput) titleInput.addEventListener('input', render);
-	if (contentInput) contentInput.addEventListener('input', render);
+	if (titleInput) titleInput.addEventListener('input', scheduleRender);
+	if (contentInput) contentInput.addEventListener('input', scheduleRender);
 
 	if (window.jQuery) {
 		window.jQuery(document).on('tinymce-editor-init', function (evt, editor) {
 			if (editor && editor.id === 'content') {
-				editor.on('keyup change', render);
+				editor.on('keyup change', scheduleRender);
 			}
 		});
 	}

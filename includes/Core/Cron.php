@@ -54,6 +54,15 @@ final class Cron {
 	 * @return void
 	 */
 	public static function run_daily_maintenance() {
+		self::prune_404_logs();
+	}
+
+	/**
+	 * Deletes expired 404 log rows and enforces the maximum row cap.
+	 *
+	 * @return void
+	 */
+	public static function prune_404_logs() {
 		global $wpdb;
 
 		$general        = Settings::get_general();
@@ -63,7 +72,7 @@ final class Cron {
 
 		// Verify table exists before querying.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_404 ) );
+		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table_404 ) ) );
 		if ( $exists !== $table_404 ) {
 			return;
 		}

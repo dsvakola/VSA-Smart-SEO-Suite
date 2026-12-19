@@ -20,6 +20,110 @@ final class RedirectRepository {
 	private const CACHE_PATTERNS = 'vsa_seo_active_pattern_redirects';
 
 	/**
+	 * Transient cache key for active exact rules (small sites only).
+	 */
+	private const CACHE_EXACT = 'vsa_seo_active_exact_redirects';
+
+	/**
+	 * Maximum exact rules kept in the in-memory cache; larger sets use indexed queries.
+	 */
+	private const EXACT_CACHE_LIMIT = 1000;
+
+	/**
+	 * Clears all redirect lookup caches.
+	 *
+	 * @return void
+	 */
+	public static function clear_cache() {
+		delete_transient( self::CACHE_PATTERNS );
+		delete_transient( self::CACHE_EXACT );
+	}
+
+	/**
+	 * Extracts the path (no query string) from a source/destination URL.
+	 *
+	 * @param string $url URL or path.
+	 * @return string
+	 */
+	private static function path_of( $url ) {
+		$path = (string) wp_parse_url( (string) $url, PHP_URL_PATH );
+		if ( '' === $path ) {
+			return '';
+		}
+		return strlen( $path ) > 1 ? untrailingslashit( $path ) : $path;
+	}
+
+	/**
+	 * Detects direct self-redirects and A to B to A loops between exact rules.
+	 *
+	 * @param string $source     Normalized source.
+	 * @param string $match_type Match type.
+	 * @param string $dest       Destination URL.
+	 * @param int    $ignore_id  Rule ID to ignore (when updating).
+	 * @return bool True when saving this rule would create a loop.
+	 */
+	private static function creates_loop( $source, $match_type, $dest, $ignore_id = 0 ) {
+		if ( 'exact' !== $match_type || '' === $dest ) {
+			return false;
+		}
+		$dest_path = self::path_of( $dest );
+		$src_path  = self::path_of( $source );
+		if ( '' === $dest_path || '' === $src_path ) {
+			return false;
+		}
+		// Only same-site destinations can loop.
+		$dest_host = wp_parse_url( $dest, PHP_URL_HOST );
+		$home_host = wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		if ( $dest_host && $home_host && strtolower( $dest_host ) !== strtolower( $home_host ) ) {
+			return false;
+		}
+		if ( $dest_path === $src_path && false === strpos( $source, '?' ) ) {
+			return true;
+		}
+
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$back = $wpdb->get_row(
+			$wpdb->prepare(
+				'SELECT destination_url FROM %i WHERE status = %s AND match_type = %s AND source_url IN (%s, %s) AND id <> %d LIMIT 1',
+				self::table(),
+				'active',
+				'exact',
+				$dest_path,
+				$dest_path . '/',
+				absint( $ignore_id )
+			),
+			ARRAY_A
+		);
+		return is_array( $back ) && self::path_of( $back['destination_url'] ) === $src_path;
+	}
+
+	/**
+	 * Deletes exact rules with the given source path.
+	 *
+	 * @param string $source Source path.
+	 * @return void
+	 */
+	public static function delete_by_source( $source ) {
+		global $wpdb;
+		$source = self::normalize_source( $source, 'exact' );
+		if ( '' === $source ) {
+			return;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query(
+			$wpdb->prepare(
+				'DELETE FROM %i WHERE match_type = %s AND source_url IN (%s, %s)',
+				self::table(),
+				'exact',
+				$source,
+				trailingslashit( $source )
+			)
+		);
+		self::clear_cache();
+	}
+
+	/**
 	 * Returns redirects table name.
 	 *
 	 * @return string
@@ -169,6 +273,10 @@ final class RedirectRepository {
 			return new \WP_Error( 'vsa_seo_missing_dest', __( 'Destination URL is required for 3xx redirects.', 'vsa-smart-seo-suite' ) );
 		}
 
+		if ( in_array( $code, array( 301, 302, 307 ), true ) && self::creates_loop( $source, $match_type, $dest ) ) {
+			return new \WP_Error( 'vsa_seo_redirect_loop', __( 'This redirect would create a redirect loop.', 'vsa-smart-seo-suite' ) );
+		}
+
 		$now = gmdate( 'Y-m-d H:i:s' );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
@@ -191,7 +299,7 @@ final class RedirectRepository {
 			return new \WP_Error( 'vsa_seo_db_error', __( 'Could not save redirect rule.', 'vsa-smart-seo-suite' ) );
 		}
 
-		delete_transient( self::CACHE_PATTERNS );
+		self::clear_cache();
 		return (int) $wpdb->insert_id;
 	}
 
@@ -210,42 +318,64 @@ final class RedirectRepository {
 			return new \WP_Error( 'vsa_seo_invalid_id', __( 'Invalid redirect ID.', 'vsa-smart-seo-suite' ) );
 		}
 
-		$fields  = array( 'updated_at' => gmdate( 'Y-m-d H:i:s' ) );
-		$formats = array( '%s' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$existing = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d', self::table(), $id ), ARRAY_A );
+		if ( ! is_array( $existing ) ) {
+			return new \WP_Error( 'vsa_seo_invalid_id', __( 'Redirect not found.', 'vsa-smart-seo-suite' ) );
+		}
 
-		if ( isset( $data['match_type'] ) && in_array( $data['match_type'], array( 'exact', 'prefix', 'regex' ), true ) ) {
-			$fields['match_type'] = $data['match_type'];
-			$formats[]            = '%s';
+		$match_type = isset( $data['match_type'] ) && in_array( $data['match_type'], array( 'exact', 'prefix', 'regex' ), true )
+			? $data['match_type']
+			: $existing['match_type'];
+		$source     = isset( $data['source_url'] )
+			? self::normalize_source( $data['source_url'], $match_type )
+			: self::normalize_source( $existing['source_url'], $match_type );
+		$dest       = isset( $data['destination_url'] )
+			? esc_url_raw( trim( (string) $data['destination_url'] ) )
+			: (string) $existing['destination_url'];
+		$code       = isset( $data['status_code'] ) && in_array( absint( $data['status_code'] ), array( 301, 302, 307, 410, 451 ), true )
+			? absint( $data['status_code'] )
+			: (int) $existing['status_code'];
+		$status     = isset( $data['status'] ) && in_array( $data['status'], array( 'active', 'inactive' ), true )
+			? $data['status']
+			: $existing['status'];
+
+		if ( '' === $source ) {
+			return new \WP_Error( 'vsa_seo_invalid_source', __( 'Source URL cannot be empty.', 'vsa-smart-seo-suite' ) );
 		}
-		if ( isset( $data['source_url'] ) ) {
-			$mt                   = isset( $fields['match_type'] ) ? $fields['match_type'] : 'exact';
-			$fields['source_url'] = self::normalize_source( $data['source_url'], $mt );
-			$formats[]            = '%s';
+		if ( 'regex' === $match_type && ! self::is_valid_regex( $source ) ) {
+			return new \WP_Error( 'vsa_seo_invalid_regex', __( 'Invalid regular expression pattern.', 'vsa-smart-seo-suite' ) );
 		}
-		if ( isset( $data['destination_url'] ) ) {
-			$fields['destination_url'] = esc_url_raw( trim( (string) $data['destination_url'] ) );
-			$formats[]                 = '%s';
+		if ( in_array( $code, array( 301, 302, 307 ), true ) && '' === $dest ) {
+			return new \WP_Error( 'vsa_seo_missing_dest', __( 'Destination URL is required for 3xx redirects.', 'vsa-smart-seo-suite' ) );
 		}
-		if ( isset( $data['status_code'] ) && in_array( absint( $data['status_code'] ), array( 301, 302, 307, 410, 451 ), true ) ) {
-			$fields['status_code'] = absint( $data['status_code'] );
-			$formats[]             = '%d';
-		}
-		if ( isset( $data['status'] ) && in_array( $data['status'], array( 'active', 'inactive' ), true ) ) {
-			$fields['status'] = $data['status'];
-			$formats[]        = '%s';
+		if ( in_array( $code, array( 410, 451 ), true ) ) {
+			$dest = '';
+		} elseif ( 'active' === $status && self::creates_loop( $source, $match_type, $dest, $id ) ) {
+			return new \WP_Error( 'vsa_seo_redirect_loop', __( 'This redirect would create a redirect loop.', 'vsa-smart-seo-suite' ) );
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$updated = $wpdb->update(
 			self::table(),
-			$fields,
+			array(
+				'source_url'      => $source,
+				'match_type'      => $match_type,
+				'destination_url' => $dest,
+				'status_code'     => $code,
+				'status'          => $status,
+				'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
+			),
 			array( 'id' => $id ),
-			$formats,
+			array( '%s', '%s', '%s', '%d', '%s', '%s' ),
 			array( '%d' )
 		);
 
-		delete_transient( self::CACHE_PATTERNS );
-		return false !== $updated;
+		self::clear_cache();
+		if ( false === $updated ) {
+			return new \WP_Error( 'vsa_seo_db_error', __( 'Could not save redirect rule.', 'vsa-smart-seo-suite' ) );
+		}
+		return true;
 	}
 
 	/**
@@ -262,7 +392,7 @@ final class RedirectRepository {
 		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$deleted = $wpdb->delete( self::table(), array( 'id' => $id ), array( '%d' ) );
-		delete_transient( self::CACHE_PATTERNS );
+		self::clear_cache();
 		return false !== $deleted;
 	}
 
@@ -276,29 +406,64 @@ final class RedirectRepository {
 		global $wpdb;
 
 		$table      = self::table();
-		$clean_path = '/' . ltrim( (string) $request_path, '/' );
-		$no_slash   = strlen( $clean_path ) > 1 ? untrailingslashit( $clean_path ) : '/';
+		$raw        = '/' . ltrim( (string) $request_path, '/' );
+		$parts      = explode( '?', $raw, 2 );
+		$path       = '' === $parts[0] ? '/' : $parts[0];
+		$query      = isset( $parts[1] ) ? $parts[1] : '';
+		$no_slash   = strlen( $path ) > 1 ? untrailingslashit( $path ) : '/';
 		$with_slash = '/' === $no_slash ? '/' : $no_slash . '/';
 
-		// 1. Fast indexed exact lookup.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$exact = $wpdb->get_row(
-			$wpdb->prepare(
-				'SELECT * FROM %i WHERE status = %s AND match_type = %s AND source_url IN (%s, %s) ORDER BY id DESC LIMIT 1',
-				$table,
-				'active',
-				'exact',
-				$no_slash,
-				$with_slash
-			),
-			ARRAY_A
-		);
-
-		if ( is_array( $exact ) ) {
-			return $exact;
+		// Candidate exact sources: path variants, plus path?query variants when a query string is present.
+		$candidates = array( $no_slash, $with_slash );
+		if ( '' !== $query ) {
+			array_unshift( $candidates, $no_slash . '?' . $query, $with_slash . '?' . $query );
 		}
 
-		// 2. Cached active prefix / regex rules.
+		// 1. Exact lookup: in-memory cache for small rule sets, indexed query otherwise.
+		$exact_map = get_transient( self::CACHE_EXACT );
+		if ( false === $exact_map ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$count = (int) $wpdb->get_var(
+				$wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE status = %s AND match_type = %s', $table, 'active', 'exact' )
+			);
+			if ( $count <= self::EXACT_CACHE_LIMIT ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$rows      = $wpdb->get_results(
+					$wpdb->prepare( 'SELECT * FROM %i WHERE status = %s AND match_type = %s ORDER BY id ASC', $table, 'active', 'exact' ),
+					ARRAY_A
+				);
+				$exact_map = array();
+				foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+					$exact_map[ $row['source_url'] ] = $row; // Later (newer) rules win.
+				}
+			} else {
+				$exact_map = 'query';
+			}
+			set_transient( self::CACHE_EXACT, $exact_map, HOUR_IN_SECONDS );
+		}
+
+		if ( is_array( $exact_map ) ) {
+			foreach ( $candidates as $cand ) {
+				if ( isset( $exact_map[ $cand ] ) ) {
+					return $exact_map[ $cand ];
+				}
+			}
+		} else {
+			$placeholders = implode( ',', array_fill( 0, count( $candidates ), '%s' ) );
+			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$sql = $wpdb->prepare(
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				"SELECT * FROM %i WHERE status = %s AND match_type = %s AND source_url IN ($placeholders) ORDER BY id DESC LIMIT 1",
+				...array_merge( array( $table, 'active', 'exact' ), $candidates )
+			);
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
+			$exact = $wpdb->get_row( $sql, ARRAY_A );
+			if ( is_array( $exact ) ) {
+				return $exact;
+			}
+		}
+
+		// 2. Cached active prefix / regex rules (matched against the path only).
 		$patterns = get_transient( self::CACHE_PATTERNS );
 		if ( false === $patterns ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -316,14 +481,26 @@ final class RedirectRepository {
 			set_transient( self::CACHE_PATTERNS, $patterns, HOUR_IN_SECONDS );
 		}
 
+		if ( empty( $patterns ) ) {
+			return null;
+		}
+
+		// Bound regex backtracking so a pathological admin-entered pattern cannot stall the site.
+		$old_limit = ini_get( 'pcre.backtrack_limit' );
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporary, restored below.
+		ini_set( 'pcre.backtrack_limit', '100000' );
+
+		$found = null;
 		foreach ( $patterns as $rule ) {
 			if ( 'prefix' === $rule['match_type'] ) {
-				if ( 0 === strpos( $no_slash, $rule['source_url'] ) ) {
-					$suffix = substr( $no_slash, strlen( $rule['source_url'] ) );
+				$src = $rule['source_url'];
+				if ( '/' === $src || $no_slash === $src || 0 === strpos( $no_slash, rtrim( $src, '/' ) . '/' ) ) {
+					$suffix = substr( $no_slash, strlen( rtrim( $src, '/' ) ) );
 					if ( '' !== $rule['destination_url'] && false !== strpos( $rule['destination_url'], '$1' ) ) {
 						$rule['destination_url'] = str_replace( '$1', ltrim( $suffix, '/' ), $rule['destination_url'] );
 					}
-					return $rule;
+					$found = $rule;
+					break;
 				}
 			} elseif ( 'regex' === $rule['match_type'] && self::is_valid_regex( $rule['source_url'] ) ) {
 				$delimited = '#' . str_replace( '#', '\\#', $rule['source_url'] ) . '#i';
@@ -331,19 +508,24 @@ final class RedirectRepository {
 				if ( 1 === @preg_match( $delimited, $no_slash, $matches ) ) {
 					if ( '' !== $rule['destination_url'] ) {
 						$dest = $rule['destination_url'];
+						// Replace higher group numbers first so $10 is not clobbered by $1.
+						krsort( $matches );
 						foreach ( $matches as $idx => $val ) {
-							if ( $idx > 0 ) {
+							if ( is_int( $idx ) && $idx > 0 ) {
 								$dest = str_replace( '$' . $idx, $val, $dest );
 							}
 						}
 						$rule['destination_url'] = $dest;
 					}
-					return $rule;
+					$found = $rule;
+					break;
 				}
 			}
 		}
 
-		return null;
+		ini_set( 'pcre.backtrack_limit', (string) $old_limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		return $found;
 	}
 
 	/**

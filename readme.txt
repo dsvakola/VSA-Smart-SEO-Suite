@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.1.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -66,6 +66,21 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.1.0 =
+* Fixed: Classic editor and importer no longer corrupt non-Latin keywords, quotes or schema JSON when saving.
+* Fixed: "Discourage search engines" is now respected; global Posts/Pages noindex defaults now apply.
+* Fixed: Redirects: loops on slug revert, prefix boundaries, query-string URLs, validation when editing; regex backtracking is bounded.
+* Fixed: Editors with Redirect/Analytics capabilities can open their pages; admin submenu highlighting.
+* Fixed: IndexNow key file and sitemap rewrite rules are rebuilt automatically; /wp-sitemap.xml redirects to the VSA sitemap.
+* Fixed: Partial settings saves no longer reset other settings; auto alt text keeps decorative images and skips empty templates.
+* Fixed: HTML entities in JSON-LD, duplicate titles on paginated pages, missing canonicals on archives, "Protected:" in SEO titles.
+* Improved: Editor analysis is debounced and no longer marks posts as changed on open; analyzer uses an inert parser.
+* Improved: Redirect lookup cache, 404 log cap enforced continuously, sitemap cache invalidation, background IndexNow pings, batched link indexing with automatic re-scan.
+* Security: API keys stored in a separate non-autoloaded option; Gemini key sent in a header; Content AI hourly limit; Authors no longer get Content AI by default; stricter JSON-LD encoding; IndexNow limited to own-site URLs.
+* Sitemaps: empty video sitemap hidden, absolute image URLs, protected/redirected/canonicalised posts excluded.
+* Added: Open Graph article times, Article author URL, deepest-category breadcrumbs, WooCommerce product category breadcrumbs.
+* Uninstall now also removes capabilities, caches and new options.
 
 = 1.0.2 =
 * Updated default Google Gemini model to `gemini-3.5-flash-lite` (with automatic migration from `gemini-2.5-flash`) for new Gemini API keys.

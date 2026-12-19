@@ -24,6 +24,16 @@ final class InstantIndexingModule implements ModuleInterface {
 	public const OPTION_LOG = 'vsa_seo_indexnow_log';
 
 	/**
+	 * Option storing the key whose rewrite rule has been flushed.
+	 */
+	public const OPTION_REWRITE_KEY = 'vsa_seo_indexnow_rewrite_key';
+
+	/**
+	 * Cron hook used to ping IndexNow without blocking the editor request.
+	 */
+	public const HOOK_PING = 'vsa_seo_indexnow_ping';
+
+	/**
 	 * Returns module ID.
 	 *
 	 * @return string
@@ -78,6 +88,7 @@ final class InstantIndexingModule implements ModuleInterface {
 		add_filter( 'query_vars', array( __CLASS__, 'register_query_vars' ) );
 		add_action( 'template_redirect', array( __CLASS__, 'maybe_serve_key_file' ), 0 );
 		add_action( 'transition_post_status', array( __CLASS__, 'maybe_ping_on_publish' ), 10, 3 );
+		add_action( self::HOOK_PING, array( __CLASS__, 'run_scheduled_ping' ) );
 	}
 
 	/**
@@ -118,6 +129,11 @@ final class InstantIndexingModule implements ModuleInterface {
 	public static function register_rewrites() {
 		$key = self::get_or_create_key();
 		add_rewrite_rule( '^' . preg_quote( $key, '/' ) . '\.txt$', 'index.php?vsa_seo_indexnow_key=' . $key, 'top' );
+
+		if ( get_option( self::OPTION_REWRITE_KEY ) !== $key ) {
+			flush_rewrite_rules( false );
+			update_option( self::OPTION_REWRITE_KEY, $key );
+		}
 	}
 
 	/**
@@ -181,8 +197,25 @@ final class InstantIndexingModule implements ModuleInterface {
 			return;
 		}
 
+		if ( ! empty( $post->post_password ) ) {
+			return;
+		}
+
 		$url = get_permalink( $post );
 		if ( $url ) {
+			// Deferred so publishing never waits on a remote HTTP call; identical events are de-duplicated by WordPress.
+			wp_schedule_single_event( time() + 10, self::HOOK_PING, array( $url ) );
+		}
+	}
+
+	/**
+	 * Cron callback: submits one URL to IndexNow.
+	 *
+	 * @param string $url URL to submit.
+	 * @return void
+	 */
+	public static function run_scheduled_ping( $url ) {
+		if ( Settings::is_module_enabled( 'instant_indexing' ) && is_string( $url ) && '' !== $url ) {
 			self::submit_urls( array( $url ) );
 		}
 	}
@@ -197,7 +230,8 @@ final class InstantIndexingModule implements ModuleInterface {
 		$clean_urls = array();
 		foreach ( $urls as $u ) {
 			$esc = esc_url_raw( trim( (string) $u ) );
-			if ( '' !== $esc && 0 === strpos( $esc, 'http' ) ) {
+			$own_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+			if ( '' !== $esc && 0 === strpos( $esc, 'http' ) && strtolower( (string) wp_parse_url( $esc, PHP_URL_HOST ) ) === $own_host ) {
 				$clean_urls[] = $esc;
 			}
 		}

@@ -11,9 +11,9 @@
 		if (!html) {
 			return '';
 		}
-		const div = document.createElement('div');
-		div.innerHTML = String(html);
-		return (div.textContent || div.innerText || '').replace(/\s+/g, ' ').trim();
+		// DOMParser builds an inert document: images are not fetched and handlers never run.
+		const doc = new DOMParser().parseFromString(String(html), 'text/html');
+		return ((doc.body && doc.body.textContent) || '').replace(/\s+/g, ' ').trim();
 	}
 
 	function escapeRegex(str) {
@@ -71,8 +71,7 @@
 	}
 
 	function parseDomMetrics(html, siteUrl) {
-		const wrapper = document.createElement('div');
-		wrapper.innerHTML = String(html || '');
+		const wrapper = new DOMParser().parseFromString(String(html || ''), 'text/html').body;
 
 		const h2h3 = wrapper.querySelectorAll('h2, h3');
 		const headings = [];

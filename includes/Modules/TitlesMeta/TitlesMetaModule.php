@@ -136,6 +136,11 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return array<string, mixed>
 	 */
 	public function filter_wp_robots( array $robots ) {
+		// Respect Settings > Reading > "Discourage search engines from indexing this site".
+		if ( '0' === (string) get_option( 'blog_public' ) ) {
+			return $robots;
+		}
+
 		$titles_cfg = Settings::get_titles();
 
 		if ( is_singular() ) {
@@ -143,12 +148,14 @@ final class TitlesMetaModule implements ModuleInterface {
 			if ( $post instanceof \WP_Post ) {
 				$meta     = PostMeta::get_all( $post->ID );
 				$post_rob = $meta['robots'];
+				// A per-post robots choice exists only once it has been stored (see Metabox::save_metabox).
+				$has_post_choice = '' !== (string) get_post_meta( $post->ID, PostMeta::KEY_ROBOTS, true );
 				$adv_rob  = $meta['advanced_robots'];
 
 				$default_noindex = ( 'post' === $post->post_type && ! empty( $titles_cfg['post_noindex'] ) )
 					|| ( 'page' === $post->post_type && ! empty( $titles_cfg['page_noindex'] ) );
 
-				if ( ! empty( $post_rob['noindex'] ) || ( $default_noindex && empty( $post_rob['index'] ) ) ) {
+				if ( ! empty( $post_rob['noindex'] ) || ( $default_noindex && ! $has_post_choice ) ) {
 					$robots['noindex'] = true;
 					unset( $robots['index'] );
 				} else {
@@ -156,10 +163,12 @@ final class TitlesMetaModule implements ModuleInterface {
 					unset( $robots['noindex'] );
 				}
 
-				$robots['follow'] = empty( $post_rob['nofollow'] );
 				if ( ! empty( $post_rob['nofollow'] ) ) {
 					$robots['nofollow'] = true;
 					unset( $robots['follow'] );
+				} else {
+					$robots['follow'] = true;
+					unset( $robots['nofollow'] );
 				}
 
 				foreach ( array( 'noarchive', 'noimageindex', 'nosnippet' ) as $directive ) {
@@ -189,6 +198,11 @@ final class TitlesMetaModule implements ModuleInterface {
 			$robots['noindex'] = true;
 		} elseif ( is_author() && ! empty( $titles_cfg['author_noindex'] ) ) {
 			$robots['noindex'] = true;
+		} elseif ( is_tax() && ! is_category() && ! is_tag() ) {
+			$term = get_queried_object();
+			if ( $term instanceof \WP_Term && 'post_format' === $term->taxonomy ) {
+				$robots['noindex'] = true;
+			}
 		} elseif ( is_search() ) {
 			$robots['noindex'] = true;
 		}
@@ -239,6 +253,10 @@ final class TitlesMetaModule implements ModuleInterface {
 				echo '<meta property="og:url" content="' . esc_url( $canonical ) . '" />' . "\n";
 			}
 			echo '<meta property="og:site_name" content="' . esc_attr( get_bloginfo( 'name' ) ) . '" />' . "\n";
+			if ( $post instanceof \WP_Post && 'article' === $og_type ) {
+				echo '<meta property="article:published_time" content="' . esc_attr( get_the_date( DATE_W3C, $post ) ) . '" />' . "\n";
+				echo '<meta property="article:modified_time" content="' . esc_attr( get_the_modified_date( DATE_W3C, $post ) ) . '" />' . "\n";
+			}
 			if ( '' !== $og_image ) {
 				echo '<meta property="og:image" content="' . esc_url( $og_image ) . '" />' . "\n";
 			}
@@ -272,7 +290,29 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function resolve_title() {
+		$title = $this->resolve_base_title();
+		$paged = max( 1, absint( get_query_var( 'paged' ) ), absint( get_query_var( 'page' ) ) );
+		if ( '' !== $title && $paged > 1 ) {
+			/* translators: %d: Current page number. */
+			$label = sprintf( __( 'Page %d', 'vsa-smart-seo-suite' ), $paged );
+			if ( false === strpos( $title, $label ) ) {
+				$cfg   = Settings::get_titles();
+				$title = $title . ' ' . trim( (string) $cfg['separator'] ) . ' ' . $label;
+			}
+		}
+		return $title;
+	}
+
+	private function resolve_base_title() {
 		$cfg = Settings::get_titles();
+		$blog_page_id = ( is_home() && ! is_front_page() ) ? (int) get_option( 'page_for_posts' ) : 0;
+		if ( $blog_page_id ) {
+			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_TITLE, true );
+			$blog   = get_post( $blog_page_id );
+			if ( '' !== $custom && $blog instanceof \WP_Post ) {
+				return Variables::replace( $custom, array( 'post' => $blog ) );
+			}
+		}
 
 		if ( is_front_page() || is_home() ) {
 			if ( is_front_page() && is_singular() ) {
@@ -332,6 +372,14 @@ final class TitlesMetaModule implements ModuleInterface {
 	 */
 	private function resolve_description() {
 		$cfg = Settings::get_titles();
+		$blog_page_id = ( is_home() && ! is_front_page() ) ? (int) get_option( 'page_for_posts' ) : 0;
+		if ( $blog_page_id ) {
+			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_DESCRIPTION, true );
+			$blog   = get_post( $blog_page_id );
+			if ( '' !== $custom && $blog instanceof \WP_Post ) {
+				return Variables::replace( $custom, array( 'post' => $blog ) );
+			}
+		}
 
 		if ( is_front_page() || is_home() ) {
 			if ( is_front_page() && is_singular() ) {
@@ -378,6 +426,15 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function resolve_canonical() {
+		$url = $this->resolve_base_canonical();
+		$paged = max( 1, absint( get_query_var( 'paged' ) ) );
+		if ( '' !== $url && $paged > 1 && ! is_singular() ) {
+			$url = get_pagenum_link( $paged );
+		}
+		return $url;
+	}
+
+	private function resolve_base_canonical() {
 		if ( is_404() || is_search() ) {
 			return '';
 		}
@@ -407,6 +464,26 @@ final class TitlesMetaModule implements ModuleInterface {
 
 		if ( is_author() ) {
 			return get_author_posts_url( get_queried_object_id() );
+		}
+
+		if ( is_home() ) {
+			$blog_page_id = (int) get_option( 'page_for_posts' );
+			return $blog_page_id ? (string) get_permalink( $blog_page_id ) : home_url( '/' );
+		}
+
+		if ( is_post_type_archive() ) {
+			$link = get_post_type_archive_link( (string) get_query_var( 'post_type' ) );
+			return $link ? (string) $link : '';
+		}
+
+		if ( is_day() ) {
+			return (string) get_day_link( (int) get_query_var( 'year' ), (int) get_query_var( 'monthnum' ), (int) get_query_var( 'day' ) );
+		}
+		if ( is_month() ) {
+			return (string) get_month_link( (int) get_query_var( 'year' ), (int) get_query_var( 'monthnum' ) );
+		}
+		if ( is_year() ) {
+			return (string) get_year_link( (int) get_query_var( 'year' ) );
 		}
 
 		return '';

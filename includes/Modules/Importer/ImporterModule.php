@@ -156,12 +156,12 @@ final class ImporterModule {
 	private static function import_rank_math_post( $post_id ) {
 		$title = (string) get_post_meta( $post_id, 'rank_math_title', true );
 		if ( '' !== $title ) {
-			update_post_meta( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( $title ) );
+			PostMeta::store( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( $title ) );
 		}
 
 		$desc = (string) get_post_meta( $post_id, 'rank_math_description', true );
 		if ( '' !== $desc ) {
-			update_post_meta( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
+			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
 		}
 
 		$kw_raw = (string) get_post_meta( $post_id, 'rank_math_focus_keyword', true );
@@ -169,7 +169,7 @@ final class ImporterModule {
 			$parts   = array_values( array_filter( array_map( 'trim', explode( ',', $kw_raw ) ) ) );
 			$primary = isset( $parts[0] ) ? $parts[0] : '';
 			$sec     = count( $parts ) > 1 ? array_slice( $parts, 1 ) : array();
-			update_post_meta(
+			PostMeta::store(
 				$post_id,
 				PostMeta::KEY_KEYWORDS,
 				PostMeta::sanitize_json_keywords(
@@ -183,12 +183,12 @@ final class ImporterModule {
 
 		$pillar = get_post_meta( $post_id, 'rank_math_pillar_content', true );
 		if ( 'on' === $pillar || '1' === (string) $pillar ) {
-			update_post_meta( $post_id, PostMeta::KEY_PILLAR, '1' );
+			PostMeta::store( $post_id, PostMeta::KEY_PILLAR, '1' );
 		}
 
 		$canonical = (string) get_post_meta( $post_id, 'rank_math_canonical_url', true );
 		if ( '' !== $canonical ) {
-			update_post_meta( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( $canonical ) );
+			PostMeta::store( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( $canonical ) );
 		}
 
 		$robots_raw = get_post_meta( $post_id, 'rank_math_robots', true );
@@ -197,7 +197,7 @@ final class ImporterModule {
 			foreach ( $robots_raw as $flag ) {
 				$rob[ sanitize_key( (string) $flag ) ] = true;
 			}
-			update_post_meta( $post_id, PostMeta::KEY_ROBOTS, PostMeta::sanitize_json_robots( $rob ) );
+			PostMeta::store( $post_id, PostMeta::KEY_ROBOTS, PostMeta::sanitize_json_robots( $rob ) );
 		}
 
 		$adv_raw = get_post_meta( $post_id, 'rank_math_advanced_robots', true );
@@ -210,7 +210,7 @@ final class ImporterModule {
 				'max_image_preview_enabled' => isset( $adv_raw['max-image-preview'] ),
 				'max_image_preview_val'     => isset( $adv_raw['max-image-preview'] ) ? (string) $adv_raw['max-image-preview'] : 'large',
 			);
-			update_post_meta( $post_id, PostMeta::KEY_ADVANCED_ROBOTS, PostMeta::sanitize_json_advanced_robots( $adv ) );
+			PostMeta::store( $post_id, PostMeta::KEY_ADVANCED_ROBOTS, PostMeta::sanitize_json_advanced_robots( $adv ) );
 		}
 
 		$social = array(
@@ -223,7 +223,7 @@ final class ImporterModule {
 			'twitter_use_fb'      => 'off' !== get_post_meta( $post_id, 'rank_math_twitter_use_facebook', true ),
 		);
 		if ( '' !== implode( '', array_filter( $social, 'is_string' ) ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( $social ) );
+			PostMeta::store( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( $social ) );
 		}
 	}
 
@@ -236,17 +236,17 @@ final class ImporterModule {
 	private static function import_yoast_post( $post_id ) {
 		$title = self::convert_yoast_vars( (string) get_post_meta( $post_id, '_yoast_wpseo_title', true ) );
 		if ( '' !== $title ) {
-			update_post_meta( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( $title ) );
+			PostMeta::store( $post_id, PostMeta::KEY_TITLE, sanitize_text_field( $title ) );
 		}
 
 		$desc = self::convert_yoast_vars( (string) get_post_meta( $post_id, '_yoast_wpseo_metadesc', true ) );
 		if ( '' !== $desc ) {
-			update_post_meta( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
+			PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
 		}
 
 		$kw = (string) get_post_meta( $post_id, '_yoast_wpseo_focuskw', true );
 		if ( '' !== $kw ) {
-			update_post_meta(
+			PostMeta::store(
 				$post_id,
 				PostMeta::KEY_KEYWORDS,
 				PostMeta::sanitize_json_keywords(
@@ -260,13 +260,13 @@ final class ImporterModule {
 
 		$canonical = (string) get_post_meta( $post_id, '_yoast_wpseo_canonical', true );
 		if ( '' !== $canonical ) {
-			update_post_meta( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( $canonical ) );
+			PostMeta::store( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( $canonical ) );
 		}
 
 		$noindex  = '1' === (string) get_post_meta( $post_id, '_yoast_wpseo_meta-robots-noindex', true );
 		$nofollow = '1' === (string) get_post_meta( $post_id, '_yoast_wpseo_meta-robots-nofollow', true );
 		if ( $noindex || $nofollow ) {
-			update_post_meta(
+			PostMeta::store(
 				$post_id,
 				PostMeta::KEY_ROBOTS,
 				PostMeta::sanitize_json_robots(
@@ -289,7 +289,7 @@ final class ImporterModule {
 			'twitter_use_fb'      => false,
 		);
 		if ( '' !== implode( '', array_filter( $social, 'is_string' ) ) ) {
-			update_post_meta( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( $social ) );
+			PostMeta::store( $post_id, PostMeta::KEY_SOCIAL, PostMeta::sanitize_json_social( $social ) );
 		}
 	}
 
@@ -393,10 +393,15 @@ final class ImporterModule {
 						continue;
 					}
 					$comp = isset( $src['comparison'] ) ? (string) $src['comparison'] : 'exact';
-					$mt   = 'regex' === $comp ? 'regex' : ( 'start' === $comp ? 'prefix' : 'exact' );
+					$pattern = (string) $src['pattern'];
+					$mt      = 'regex' === $comp ? 'regex' : ( 'start' === $comp ? 'prefix' : 'exact' );
+					if ( 'contains' === $comp || 'end' === $comp ) {
+						$mt      = 'regex';
+						$pattern = str_replace( '\\#', '#', preg_quote( $pattern, '#' ) ) . ( 'end' === $comp ? '$' : '' );
+					}
 					$res  = RedirectRepository::create(
 						array(
-							'source_url'      => (string) $src['pattern'],
+							'source_url'      => $pattern,
 							'match_type'      => $mt,
 							'destination_url' => (string) $row['url_to'],
 							'status_code'     => absint( $row['header_code'] ) ?: 301,
@@ -435,6 +440,10 @@ final class ImporterModule {
 				'%%tag%%'          => '%tag%',
 				'%%name%%'         => '%author%',
 				'%%page%%'         => '%page%',
+				'%%primary_category%%' => '%category%',
+				'%%date%%'         => '%date%',
+				'%%modified%%'     => '%modified%',
+				'%%pagenumber%%'   => '%page%',
 				'%%searchphrase%%' => '%searchphrase%',
 				'%%currentyear%%'  => '%currentyear%',
 			)

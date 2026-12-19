@@ -64,9 +64,7 @@ final class Capabilities {
 				'vsa_seo_view_analytics',
 				'vsa_seo_use_ai',
 			),
-			'author'        => array(
-				'vsa_seo_use_ai',
-			),
+			'author'        => array(),
 		);
 
 		foreach ( $defaults as $role_slug => $caps ) {

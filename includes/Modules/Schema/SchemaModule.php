@@ -95,7 +95,17 @@ final class SchemaModule implements ModuleInterface {
 			return;
 		}
 
-		$json = wp_json_encode( $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		// WordPress titles carry HTML entities (&amp;, &#8217;); JSON-LD needs plain text.
+		array_walk_recursive(
+			$payload,
+			static function ( &$value ) {
+				if ( is_string( $value ) && false !== strpos( $value, '&' ) ) {
+					$value = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				}
+			}
+		);
+
+		$json = wp_json_encode( $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP );
 		if ( ! $json ) {
 			return;
 		}
