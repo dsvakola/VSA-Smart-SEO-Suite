@@ -117,14 +117,6 @@ final class ModuleCatalog {
 				'ready'       => true,
 				'phase'       => 6,
 			),
-			'search_console'   => array(
-				'id'          => 'search_console',
-				'name'        => __( 'Google Search Console (BYO OAuth)', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Connect your own Google Cloud OAuth Client ID & Secret to display clicks, impressions, CTR, and position.', 'vsa-smart-seo-suite' ),
-				'category'    => 'integrations',
-				'ready'       => true,
-				'phase'       => 6,
-			),
 			'role_manager'     => array(
 				'id'          => 'role_manager',
 				'name'        => __( 'Role & Capability Manager', 'vsa-smart-seo-suite' ),

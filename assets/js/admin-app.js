@@ -33,9 +33,6 @@
 		wizardStep: 1,
 		importDetect: null,
 		importStatus: { running: false, progress: 0, message: '' },
-		gscReport: { loaded: false, loading: false, data: null, error: '' },
-		gscDays: 28,
-		gscForceRefresh: false,
 		isSaving: false,
 		lastFocusedInput: null
 	};
@@ -814,24 +811,6 @@
 		]);
 	}
 
-	function svgEl(tag, attrs, children) {
-		const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-		if (attrs) {
-			Object.keys(attrs).forEach(function (k) {
-				if (attrs[k] !== null && attrs[k] !== undefined) {
-					node.setAttribute(k, String(attrs[k]));
-				}
-			});
-		}
-		if (Array.isArray(children)) {
-			children.forEach(function (c) {
-				if (c instanceof Node) node.appendChild(c);
-				else if (c !== null && c !== undefined) node.appendChild(document.createTextNode(String(c)));
-			});
-		}
-		return node;
-	}
-
 	let importDetectLoading = false;
 	async function loadImportDetect() {
 		if (importDetectLoading) {
@@ -1127,293 +1106,6 @@
 					}, 'Download Settings JSON')
 				])
 			])
-		]);
-	}
-
-	async function loadGscReport() {
-		if (state.gscReport.loading) return;
-		state.gscReport.loading = true;
-		state.gscReport.error = '';
-		render();
-		try {
-			const res = await apiGet('gsc/report?days=' + state.gscDays + (state.gscForceRefresh ? '&refresh=1' : ''));
-			state.gscForceRefresh = false;
-			state.gscReport = { loaded: true, loading: false, data: res, error: '' };
-		} catch (err) {
-			state.gscReport = { loaded: true, loading: false, data: null, error: err.message || cfg.i18n.error };
-		}
-		render();
-	}
-
-	function fmtNum(n) {
-		return Number(n || 0).toLocaleString();
-	}
-
-	function renderGscSvgChart(daily, metric, color) {
-		const w = 720;
-		const hgt = 190;
-		const padL = 44;
-		const padR = 16;
-		const padT = 14;
-		const padB = 28;
-		if (!Array.isArray(daily) || daily.length < 2) {
-			return h('p', { className: 'vsa-seo-help' }, 'Not enough daily Search Console data yet to plot a trend.');
-		}
-		const vals = daily.map(function (d) { return Number(d[metric] || 0); });
-		const maxV = Math.max(1, Math.max.apply(null, vals));
-		const stepX = (w - padL - padR) / (daily.length - 1);
-		const yOf = function (v) { return Math.round(hgt - padB - (v / maxV) * (hgt - padT - padB)); };
-		const pts = vals.map(function (v, i) { return Math.round(padL + i * stepX) + ',' + yOf(v); }).join(' ');
-
-		const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + hgt, role: 'img', 'aria-label': metric + ' per day', style: 'width:100%;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' }, []);
-		[0, 0.5, 1].forEach(function (f) {
-			const y = yOf(maxV * f);
-			svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: w - padR, y2: y, stroke: '#e2e8f0', 'stroke-width': 1 }));
-			const t = svgEl('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#64748b' }, []);
-			t.textContent = fmtNum(Math.round(maxV * f));
-			svg.appendChild(t);
-		});
-		svg.appendChild(svgEl('polygon', { fill: color, 'fill-opacity': 0.08, points: padL + ',' + (hgt - padB) + ' ' + pts + ' ' + Math.round(padL + (daily.length - 1) * stepX) + ',' + (hgt - padB) }));
-		svg.appendChild(svgEl('polyline', { fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', points: pts }));
-		[0, Math.floor((daily.length - 1) / 2), daily.length - 1].forEach(function (i) {
-			const t = svgEl('text', { x: Math.round(padL + i * stepX), y: hgt - 8, 'text-anchor': i === 0 ? 'start' : (i === daily.length - 1 ? 'end' : 'middle'), 'font-size': 11, fill: '#64748b' }, []);
-			t.textContent = daily[i].date;
-			svg.appendChild(t);
-		});
-		daily.forEach(function (d, i) {
-			const dot = svgEl('circle', { cx: Math.round(padL + i * stepX), cy: yOf(vals[i]), r: daily.length > 40 ? 2 : 3.5, fill: color }, []);
-			const tip = svgEl('title', {}, []);
-			tip.textContent = d.date + ': ' + fmtNum(vals[i]);
-			dot.appendChild(tip);
-			svg.appendChild(dot);
-		});
-		return svg;
-	}
-
-	function statCard(label, value, prev, color, lowerIsBetter, suffix) {
-		let delta = null;
-		if (prev !== null && prev !== undefined && Number(prev) > 0) {
-			const pct = ((Number(value) - Number(prev)) / Number(prev)) * 100;
-			const good = lowerIsBetter ? pct < 0 : pct > 0;
-			delta = h('span', { style: 'font-size:12px;font-weight:600;margin-left:8px;color:' + (Math.abs(pct) < 0.05 ? '#64748b' : (good ? '#15803d' : '#b91c1c')) }, (pct > 0 ? '\u25B2 ' : (pct < 0 ? '\u25BC ' : '')) + Math.abs(pct).toFixed(1) + '%');
-		}
-		return h('div', { className: 'vsa-seo-section-card' }, [
-			h('div', { className: 'vsa-seo-help' }, label),
-			h('div', null, [h('strong', { style: 'font-size:24px;color:' + color + ';' }, (typeof value === 'number' && !suffix ? fmtNum(value) : String(value)) + (suffix || '')), delta]),
-			h('div', { className: 'vsa-seo-help' }, prev !== null && prev !== undefined ? 'Previous: ' + (suffix ? prev + suffix : fmtNum(prev)) : '')
-		]);
-	}
-
-	function statTable(title, cols, rows, empty) {
-		return h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-			h('h3', null, title),
-			rows.length ? h('div', { className: 'vsa-seo-table-wrap' }, [
-				h('table', { className: 'vsa-seo-table' }, [
-					h('thead', null, [h('tr', null, cols.map(function (c) { return h('th', null, c); }))]),
-					h('tbody', null, rows.map(function (r) { return h('tr', null, r.map(function (cell) { return h('td', null, cell); })); }))
-				])
-			]) : h('p', { className: 'vsa-seo-help' }, empty || 'No data for this period.')
-		]);
-	}
-
-	function copyText(text, btn) {
-		const done = function () {
-			if (btn) {
-				const old = btn.textContent;
-				btn.textContent = 'Copied!';
-				window.setTimeout(function () { btn.textContent = old; }, 1500);
-			}
-		};
-		if (navigator.clipboard && navigator.clipboard.writeText) {
-			navigator.clipboard.writeText(text).then(done, function () {});
-		} else {
-			const ta = document.createElement('textarea');
-			ta.value = text;
-			document.body.appendChild(ta);
-			ta.select();
-			try { document.execCommand('copy'); done(); } catch (e) { /* ignore */ }
-			document.body.removeChild(ta);
-		}
-	}
-
-	function gscLink(href, label) {
-		return h('a', { href: href, target: '_blank', rel: 'noopener noreferrer' }, label);
-	}
-
-	async function connectGoogle() {
-		if (state.isSaving) {
-			return;
-		}
-		if (!state.integrations.gsc_client_id || !state.integrations.gsc_client_secret) {
-			showNotice('Please paste your Client ID and Client Secret first (steps 4 and 5).', true);
-			return;
-		}
-		state.isSaving = true;
-		render();
-		try {
-			if (!state.modules.search_console) {
-				state.modules.search_console = true;
-				const m = await apiPost('settings', { section: 'modules', data: state.modules });
-				if (m && m.data) { state.modules = Object.assign({}, m.data); }
-				snapshots.modules = JSON.stringify(state.modules);
-			}
-			const res = await apiPost('settings', { section: 'integrations', data: state.integrations });
-			if (res && res.data) { state.integrations = Object.assign({}, res.data); }
-			snapshots.integrations = JSON.stringify(state.integrations);
-			const auth = await apiGet('gsc/auth-url');
-			if (auth && auth.url) {
-				window.location.href = auth.url;
-				return;
-			}
-			showNotice('Could not start the Google sign-in. Please check the Client ID.', true);
-		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
-		} finally {
-			state.isSaving = false;
-			render();
-		}
-	}
-
-	function renderGscSetupGuide() {
-		const redirect = cfg.gscRedirect || '';
-		const step = function (n, title, body) {
-			return h('li', { style: 'margin:0 0 14px 0;' }, [
-				h('strong', null, 'Step ' + n + ': ' + title),
-				h('div', { style: 'margin-top:4px;' }, body)
-			]);
-		};
-
-		return h('div', { className: 'vsa-seo-section-card' }, [
-			h('h3', null, 'Connect Google Search Console (free, about 10 minutes, one time)'),
-			h('p', null, 'You already use Search Console, so your data is ready. Google only asks each website to create its own free access key so this plugin can read it. It does not cost anything, and you do not need to enable billing or enter a card.'),
-			h('ol', { style: 'margin:16px 0 0 0;padding:0;list-style:none;' }, [
-				step(1, 'Create a project', ['Open ', gscLink('https://console.cloud.google.com/projectcreate', 'Create project'), ', sign in with the Google account that owns your Search Console, give it any name (for example "My Website SEO") and click Create. Skip any offer of a free trial or billing.']),
-				step(2, 'Turn on the Search Console API', ['Open ', gscLink('https://console.cloud.google.com/apis/library/searchconsole.googleapis.com', 'Google Search Console API'), ' and click Enable.']),
-				step(3, 'Set up the consent screen', ['Open ', gscLink('https://console.cloud.google.com/apis/credentials/consent', 'OAuth consent screen'), '. Choose External, enter an app name and your email, and save. Under Test users, add your own Google email. The app can stay in Testing mode.']),
-				step(4, 'Create the access key', [
-					'Open ', gscLink('https://console.cloud.google.com/apis/credentials', 'Credentials'), ', click Create credentials, then OAuth client ID, and choose Web application. Under Authorized redirect URIs click Add URI and paste this address:',
-					h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;' }, [
-						h('code', { style: 'word-break:break-all;' }, redirect),
-						h('button', { type: 'button', className: 'button button-secondary', onClick: function (e) { copyText(redirect, e.currentTarget); } }, 'Copy')
-					]),
-					h('div', { style: 'margin-top:6px;' }, 'Click Create. Google shows a Client ID and a Client Secret.')
-				]),
-				step(5, 'Paste them here', [
-					textField('integrations', 'gsc_client_id', 'Client ID', ''),
-					textField('integrations', 'gsc_client_secret', 'Client Secret', '', 'password'),
-					textField('integrations', 'gsc_site_url', 'Your property', 'Use the exact property shown in Search Console, for example https://example.com/ or sc-domain:example.com.')
-				]),
-				step(6, 'Connect', [
-					h('button', { type: 'button', className: 'button button-primary', disabled: state.isSaving, onClick: connectGoogle }, state.isSaving ? 'Please wait...' : 'Save and connect with Google'),
-					h('div', { className: 'vsa-seo-help', style: 'margin-top:6px;' }, 'Google may show "This app isn\'t verified". Click Advanced, then Go to your app (unsafe). This is your own app, so it is safe.')
-				])
-			]),
-			h('details', { style: 'margin-top:12px;' }, [
-				h('summary', null, 'Something went wrong?'),
-				h('ul', { style: 'margin:8px 0 0 18px;list-style:disc;' }, [
-					h('li', null, '"redirect_uri_mismatch": the address in step 4 must match exactly, with no spaces or missing parts.'),
-					h('li', null, '"access_denied" or "app not verified": add your email under Test users (step 3), then try again.'),
-					h('li', null, '"No data" or "permission" error: your property must be the exact one in Search Console, and the signed-in Google account must own it.')
-				])
-			])
-		]);
-	}
-
-	const ISO3_TO_ISO2 = {ind:'IN',usa:'US',gbr:'GB',can:'CA',aus:'AU',are:'AE',sau:'SA',pak:'PK',bgd:'BD',lka:'LK',npl:'NP',sgp:'SG',mys:'MY',idn:'ID',phl:'PH',tha:'TH',vnm:'VN',chn:'CN',jpn:'JP',kor:'KR',hkg:'HK',twn:'TW',deu:'DE',fra:'FR',ita:'IT',esp:'ES',prt:'PT',nld:'NL',bel:'BE',che:'CH',aut:'AT',swe:'SE',nor:'NO',dnk:'DK',fin:'FI',irl:'IE',pol:'PL',rou:'RO',ukr:'UA',rus:'RU',tur:'TR',isr:'IL',irn:'IR',irq:'IQ',egy:'EG',zaf:'ZA',nga:'NG',ken:'KE',gha:'GH',eth:'ET',mar:'MA',dza:'DZ',tun:'TN',bra:'BR',arg:'AR',mex:'MX',col:'CO',chl:'CL',per:'PE',ven:'VE',nzl:'NZ',qat:'QA',kwt:'KW',omn:'OM',bhr:'BH',jor:'JO',lbn:'LB',mmr:'MM',khm:'KH',afg:'AF',uzb:'UZ',kaz:'KZ',grc:'GR',hun:'HU',cze:'CZ',bgr:'BG',srb:'RS',hrv:'HR',svk:'SK',ltu:'LT',lva:'LV',est:'EE',mus:'MU'};
-
-	function renderAnalyticsTab() {
-		if (!state.gscReport.loaded && !state.gscReport.loading) {
-			loadGscReport();
-		}
-
-		const rep = state.gscReport.data;
-		const connected = rep && rep.connected;
-		const origin = window.location.origin;
-		let regionNames = null;
-		try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { regionNames = null; }
-
-		const rangeBtns = [7, 28, 90].map(function (d) {
-			return h('button', {
-				type: 'button',
-				className: 'button ' + (state.gscDays === d ? 'button-primary' : 'button-secondary'),
-				onClick: function () {
-					if (state.gscDays !== d) {
-						state.gscDays = d;
-						state.gscReport.loaded = false;
-						loadGscReport();
-					}
-				}
-			}, 'Last ' + d + ' days');
-		});
-
-		return h('section', { className: 'vsa-seo-panel' }, [
-			h('div', { className: 'vsa-seo-panel-header' }, [
-				h('div', null, [
-					h('h2', null, 'Website Statistics (Google Search Console)'),
-					h('p', { className: 'vsa-seo-panel-desc' }, connected && rep.range
-						? 'Search performance from ' + rep.range.start + ' to ' + rep.range.end + ', compared with the previous ' + rep.days + ' days. Search Console data lags by about two days.'
-						: 'Clicks, impressions, CTR, average position, top queries, top pages, devices and countries, rendered locally with no external chart libraries.')
-				]),
-				connected ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, rangeBtns.concat([
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: function () {
-							state.gscForceRefresh = true;
-							state.gscReport.loaded = false;
-							loadGscReport();
-						}
-					}, 'Refresh'),
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: async function () {
-							await apiPost('gsc/disconnect', {});
-							state.gscReport.loaded = false;
-							loadGscReport();
-						}
-					}, 'Disconnect')
-				])) : null
-			]),
-			state.gscReport.loading ? h('p', null, 'Loading Search Console data...') : null,
-			state.gscReport.error ? h('div', { className: 'notice notice-warning inline' }, [h('p', null, state.gscReport.error)]) : null,
-			!state.gscReport.loading && !connected ? renderGscSetupGuide() : null,
-			connected && rep.summary && !state.gscReport.loading ? h('div', null, [
-				h('div', { className: 'vsa-seo-module-grid', style: 'margin-bottom:18px;' }, [
-					statCard('Total Clicks', rep.summary.clicks, rep.previous ? rep.previous.clicks : null, '#1d4ed8', false),
-					statCard('Total Impressions', rep.summary.impressions, rep.previous ? rep.previous.impressions : null, '#0f172a', false),
-					statCard('Average CTR', rep.summary.ctr, rep.previous ? rep.previous.ctr : null, '#15803d', false, '%'),
-					statCard('Average Position', rep.summary.position, rep.previous ? rep.previous.position : null, '#b45309', true)
-				]),
-				h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-					h('h3', null, 'Clicks per Day'),
-					renderGscSvgChart(rep.daily || [], 'clicks', '#1d4ed8')
-				]),
-				h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-					h('h3', null, 'Impressions per Day'),
-					renderGscSvgChart(rep.daily || [], 'impressions', '#0f766e')
-				]),
-				statTable('Top Search Queries', ['Query', 'Clicks', 'Impressions', 'CTR', 'Avg Position'], (rep.queries || []).map(function (q) {
-					return [q.query, fmtNum(q.clicks), fmtNum(q.impressions), q.ctr + '%', String(q.position)];
-				})),
-				statTable('Top Pages', ['Page', 'Clicks', 'Impressions', 'CTR', 'Avg Position'], (rep.pages || []).map(function (pg) {
-					const path = String(pg.page || '').replace(origin, '') || '/';
-					return [h('a', { href: pg.page, target: '_blank', rel: 'noopener noreferrer' }, path), fmtNum(pg.clicks), fmtNum(pg.impressions), pg.ctr + '%', String(pg.position)];
-				})),
-				h('div', { className: 'vsa-seo-form-grid' }, [
-					statTable('Devices', ['Device', 'Clicks', 'Impressions', 'CTR'], (rep.devices || []).map(function (dv) {
-						const name = String(dv.device || '').toLowerCase();
-						return [name.charAt(0).toUpperCase() + name.slice(1), fmtNum(dv.clicks), fmtNum(dv.impressions), dv.ctr + '%'];
-					})),
-					statTable('Top Countries', ['Country', 'Clicks', 'Impressions', 'CTR'], (rep.countries || []).map(function (c) {
-						const code = String(c.country || '').toUpperCase();
-						let name = code;
-						const iso2 = code.length === 3 ? (ISO3_TO_ISO2[code.toLowerCase()] || '') : code;
-						try { name = regionNames && iso2 ? (regionNames.of(iso2) || code) : code; } catch (e) { name = code; }
-						return [name, fmtNum(c.clicks), fmtNum(c.impressions), c.ctr + '%'];
-					}))
-				])
-			]) : null
 		]);
 	}
 
@@ -1794,12 +1486,11 @@
 
 	function renderIntegrationsTab() {
 		const aiEnabled = Boolean(state.modules.content_ai);
-		const gscEnabled = Boolean(state.modules.search_console);
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Optional BYOK Content AI & Google Search Console'),
+					h('h2', null, 'Optional BYOK Content AI'),
 					h('p', { className: 'vsa-seo-panel-desc' }, 'Bring your own API keys. Keys stay strictly on your WordPress server and are never exposed in public pages.')
 				])
 			]),
@@ -1868,66 +1559,6 @@
 					textField('integrations', 'gemini_model', 'Gemini Model', 'Default: gemini-3.5-flash-lite'),
 					textField('integrations', 'openai_api_key', 'OpenAI API Key', 'Masked when saved. Clear and enter a new value to replace.', 'password'),
 					textField('integrations', 'openai_model', 'OpenAI Model', 'Default: gpt-4o-mini')
-				]),
-				h('div', { className: 'vsa-seo-section-card' }, [
-					h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;' }, [
-						h('h3', { style: 'margin:0;' }, 'Google Search Console (BYO Google Cloud OAuth 2.0)'),
-						!gscEnabled ? h('button', {
-							type: 'button',
-							className: 'button button-secondary button-small',
-							onClick: function () {
-								state.modules.search_console = true;
-								saveSection('modules');
-							}
-						}, 'Enable Search Console Module') : h('span', { className: 'vsa-seo-status-chip is-ready' }, 'Module Enabled')
-					]),
-					h('div', { className: 'vsa-seo-guide-box' }, [
-						h('h4', null, 'Beginner Guide: Connect Google Search Console (100% Free)'),
-						h('ol', null, [
-							h('li', null, 'Open Google Cloud Console, create/select a project, and enable the Google Search Console API.'),
-							h('li', null, 'Under Credentials → Create Credentials → OAuth client ID (Application type: Web application).'),
-							h('li', null, [
-								'Add this Authorized Redirect URI: ',
-								h('code', null, cfg.gscRedirect || '')
-							]),
-							h('li', null, 'Paste Client ID & Client Secret below, click Save Changes, then click "Authorize in Analytics (GSC)".')
-						]),
-						h('div', { className: 'vsa-seo-guide-actions' }, [
-							h('a', {
-								href: 'https://console.cloud.google.com/apis/library/searchconsole.googleapis.com',
-								target: '_blank',
-								rel: 'noopener noreferrer',
-								className: 'button button-secondary button-small'
-							}, 'Enable Search Console API ↗'),
-							h('a', {
-								href: 'https://console.cloud.google.com/apis/credentials',
-								target: '_blank',
-								rel: 'noopener noreferrer',
-								className: 'button button-secondary button-small'
-							}, 'Open Google Cloud Credentials ↗'),
-							h('button', {
-								type: 'button',
-								className: 'button button-secondary button-small',
-								onClick: function () {
-									if (navigator.clipboard && cfg.gscRedirect) {
-										navigator.clipboard.writeText(cfg.gscRedirect);
-										showNotice('Authorized Redirect URI copied to clipboard.', false);
-									}
-								}
-							}, 'Copy Redirect URI'),
-							h('button', {
-								type: 'button',
-								className: 'button button-primary button-small',
-								onClick: function () {
-									state.activeTab = 'analytics';
-									render();
-								}
-							}, 'Go to Analytics (GSC)')
-						])
-					]),
-					textField('integrations', 'gsc_client_id', 'Google OAuth Client ID', 'Paste the Client ID from Google Cloud Console.'),
-					textField('integrations', 'gsc_client_secret', 'Google OAuth Client Secret', 'Masked when saved.', 'password'),
-					textField('integrations', 'gsc_site_url', 'Verified Property URL', 'Example: https://example.com/ or sc-domain:example.com', 'url')
 				])
 			]),
 			buildActionBar('integrations', function () { saveSection('integrations'); })
@@ -2104,9 +1735,6 @@
 			case 'monitor404':
 				view = renderMonitor404Tab();
 				break;
-			case 'analytics':
-				view = renderAnalyticsTab();
-				break;
 			case 'integrations':
 				view = renderIntegrationsTab();
 				break;
@@ -2127,18 +1755,6 @@
 		root.appendChild(view);
 	}
 
-	(function () {
-		const q = new URLSearchParams(window.location.search);
-		const flag = q.get('vsa_gsc');
-		const gerr = q.get('error');
-		if (flag === 'connected') {
-			showNotice('Google Search Console connected. Loading your statistics...', false);
-		} else if (flag === 'error') {
-			showNotice('Google could not connect. Please check your Client ID, Client Secret and redirect address (see "Something went wrong?").', true);
-		} else if (gerr === 'access_denied') {
-			showNotice('Access was not granted. Add your Google email as a Test user in step 3 and try again.', true);
-		}
-	}());
 	bindTabNavigation();
 	render();
 	// Warm the importer detection in the background so the Import tab opens instantly.

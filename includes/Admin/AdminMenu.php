@@ -41,13 +41,11 @@ final class AdminMenu {
 		$full_access = current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' );
 		$cap         = current_user_can( 'vsa_seo_manage_options' ) ? 'vsa_seo_manage_options' : 'manage_options';
 
-		// Users who hold only the Redirects or Analytics capability still get a working menu.
+		// Users who hold only the Redirects capability still get a working menu.
 		if ( ! $full_access ) {
 			$limited_cap = '';
 			if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
 				$limited_cap = 'vsa_seo_manage_redirects';
-			} elseif ( current_user_can( 'vsa_seo_view_analytics' ) ) {
-				$limited_cap = 'vsa_seo_view_analytics';
 			}
 			if ( '' === $limited_cap ) {
 				return;
@@ -66,9 +64,6 @@ final class AdminMenu {
 			}
 			if ( current_user_can( 'vsa_seo_manage_redirects' ) && Settings::is_module_enabled( 'monitor_404' ) ) {
 				add_submenu_page( self::MENU_SLUG, __( '404 Monitor', 'vsa-smart-seo-suite' ), __( '404 Monitor', 'vsa-smart-seo-suite' ), 'vsa_seo_manage_redirects', self::MENU_SLUG . '&tab=monitor404', array( __CLASS__, 'render_page' ) );
-			}
-			if ( current_user_can( 'vsa_seo_view_analytics' ) && Settings::is_module_enabled( 'search_console' ) ) {
-				add_submenu_page( self::MENU_SLUG, __( 'Search Console Analytics', 'vsa-smart-seo-suite' ), __( 'Statistics (GSC)', 'vsa-smart-seo-suite' ), 'vsa_seo_view_analytics', self::MENU_SLUG . '&tab=analytics', array( __CLASS__, 'render_page' ) );
 			}
 			return;
 		}
@@ -155,7 +150,7 @@ final class AdminMenu {
 		add_submenu_page(
 			self::MENU_SLUG,
 			__( 'Integrations (BYOK)', 'vsa-smart-seo-suite' ),
-			__( 'Content AI & GSC', 'vsa-smart-seo-suite' ),
+			__( 'Content AI', 'vsa-smart-seo-suite' ),
 			$cap,
 			self::MENU_SLUG . '&tab=integrations',
 			array( __CLASS__, 'render_page' )
@@ -168,18 +163,6 @@ final class AdminMenu {
 				__( 'Role Manager', 'vsa-smart-seo-suite' ),
 				$cap,
 				self::MENU_SLUG . '&tab=roles',
-				array( __CLASS__, 'render_page' )
-			);
-		}
-
-		if ( Settings::is_module_enabled( 'search_console' ) ) {
-			$an_cap = current_user_can( 'vsa_seo_view_analytics' ) ? 'vsa_seo_view_analytics' : $cap;
-			add_submenu_page(
-				self::MENU_SLUG,
-				__( 'Search Console Analytics', 'vsa-smart-seo-suite' ),
-				__( 'Statistics (GSC)', 'vsa-smart-seo-suite' ),
-				$an_cap,
-				self::MENU_SLUG . '&tab=analytics',
 				array( __CLASS__, 'render_page' )
 			);
 		}
@@ -210,15 +193,12 @@ final class AdminMenu {
 	 */
 	private static function get_allowed_tabs() {
 		if ( current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' ) ) {
-			return array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
+			return array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
 		}
 		$tabs = array();
 		if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
 			$tabs[] = 'redirections';
 			$tabs[] = 'monitor404';
-		}
-		if ( current_user_can( 'vsa_seo_view_analytics' ) ) {
-			$tabs[] = 'analytics';
 		}
 		return $tabs;
 	}
@@ -268,7 +248,7 @@ final class AdminMenu {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard';
-		$allowed    = array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'analytics', 'integrations', 'import', 'roles', 'credits' );
+		$allowed    = array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
 		if ( ! in_array( $active_tab, $allowed, true ) ) {
 			$active_tab = 'dashboard';
 		}
@@ -285,8 +265,7 @@ final class AdminMenu {
 			'sitemaps'     => __( 'Sitemaps & IndexNow', 'vsa-smart-seo-suite' ),
 			'redirections' => __( 'Redirections', 'vsa-smart-seo-suite' ),
 			'monitor404'   => __( '404 Monitor', 'vsa-smart-seo-suite' ),
-			'analytics'    => __( 'Statistics (GSC)', 'vsa-smart-seo-suite' ),
-			'integrations' => __( 'Content AI & GSC (BYOK)', 'vsa-smart-seo-suite' ),
+			'integrations' => __( 'Content AI (BYOK)', 'vsa-smart-seo-suite' ),
 			'import'       => __( 'Import & Export', 'vsa-smart-seo-suite' ),
 			'roles'        => __( 'Role Manager', 'vsa-smart-seo-suite' ),
 			'credits'      => __( 'Credits & Support', 'vsa-smart-seo-suite' ),

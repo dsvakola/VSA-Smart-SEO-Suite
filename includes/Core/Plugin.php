@@ -19,7 +19,6 @@ use VSA\SmartSeoSuite\Modules\Monitor404\Monitor404Module;
 use VSA\SmartSeoSuite\Modules\Redirections\RedirectionsModule;
 use VSA\SmartSeoSuite\Modules\RelatedPosts\RelatedPostsModule;
 use VSA\SmartSeoSuite\Modules\Schema\SchemaModule;
-use VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\SeoAnalyzerModule;
 use VSA\SmartSeoSuite\Modules\Sitemap\SitemapModule;
 use VSA\SmartSeoSuite\Modules\TitlesMeta\TitlesMetaModule;
@@ -115,6 +114,10 @@ final class Plugin {
 			self::repair_stripped_variables();
 		}
 
+		if ( '' !== $stored && version_compare( $stored, '1.3.2', '<' ) ) {
+			self::remove_search_console_data();
+		}
+
 		// Remove 404 log entries that are never real broken links (browser/crawler probes).
 		global $wpdb;
 		foreach ( array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/favicon', '/apple-touch-icon', '/.env', '/.git' ) as $probe ) {
@@ -129,6 +132,33 @@ final class Plugin {
 		Settings::get_integrations(); // Triggers the one-time credential storage migration.
 
 		update_option( 'vsa_seo_version', VSA_SEO_VERSION );
+	}
+
+	/**
+	 * Deletes everything left behind by the removed Search Console feature.
+	 *
+	 * @return void
+	 */
+	private static function remove_search_console_data() {
+		foreach ( array( 'vsa_seo_integrations', 'vsa_seo_secrets' ) as $option ) {
+			$data = get_option( $option );
+			if ( is_array( $data ) ) {
+				foreach ( array_keys( $data ) as $key ) {
+					if ( 0 === strpos( (string) $key, 'gsc_' ) ) {
+						unset( $data[ $key ] );
+					}
+				}
+				update_option( $option, $data );
+			}
+		}
+		$modules = get_option( 'vsa_seo_modules' );
+		if ( is_array( $modules ) && isset( $modules['search_console'] ) ) {
+			unset( $modules['search_console'] );
+			update_option( 'vsa_seo_modules', $modules );
+		}
+		foreach ( array( '', '_7', '_28', '_90' ) as $suffix ) {
+			delete_transient( 'vsa_seo_gsc_report' . $suffix );
+		}
 	}
 
 	/**
@@ -194,7 +224,6 @@ final class Plugin {
 		$this->register_module( new Monitor404Module() );
 		$this->register_module( new LinkCounterModule() );
 		$this->register_module( new ContentAiModule() );
-		$this->register_module( new SearchConsoleModule() );
 
 		$this->boot_modules();
 	}

@@ -98,7 +98,7 @@ final class ContentAiModule implements ModuleInterface {
 			if ( '' === $key ) {
 				return new \WP_Error(
 					'vsa_seo_missing_key',
-					__( 'Add your Google Gemini API key under VSA Smart SEO > Content AI & GSC (BYOK).', 'vsa-smart-seo-suite' ),
+					__( 'Add your Google Gemini API key under VSA Smart SEO > Content AI (BYOK).', 'vsa-smart-seo-suite' ),
 					array( 'status' => 400 )
 				);
 			}
@@ -154,7 +154,7 @@ final class ContentAiModule implements ModuleInterface {
 		if ( '' === $key ) {
 			return new \WP_Error(
 				'vsa_seo_missing_key',
-				__( 'Add your OpenAI API key under VSA Smart SEO > Content AI & GSC (BYOK).', 'vsa-smart-seo-suite' ),
+				__( 'Add your OpenAI API key under VSA Smart SEO > Content AI (BYOK).', 'vsa-smart-seo-suite' ),
 				array( 'status' => 400 )
 			);
 		}

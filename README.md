@@ -13,7 +13,7 @@ Zero paid subscriptions, zero feature paywalls, and zero upgrade nags.
 - **XML Sitemaps & IndexNow**: Local XSL-styled XML sitemaps (posts, pages, CPTs, taxonomies, images, news, video) and opt-in IndexNow instant indexing.
 - **Redirections & Auto-Pruned 404 Monitor**: 301/302/307/410/451 redirects, prefix/regex matching, auto-redirect on slug change, CSV import/export, and aggregated 404 logs with daily WP-Cron pruning.
 - **Image SEO, Breadcrumbs & Link Counter**: Non-destructive alt/title fallbacks, `[vsa_seo_breadcrumbs]` shortcode + Gutenberg block, and internal link counting & suggestions.
-- **Setup Wizard, Batched Importer & Optional BYOK AI / GSC**: Migrate from Rank Math or Yoast SEO in batches, connect your own Gemini/OpenAI key, or connect your own Google Cloud OAuth for Search Console analytics.
+- **Setup Wizard, Batched Importer & Optional BYOK AI**: Migrate from Rank Math or Yoast SEO in batches, or connect your own Gemini/OpenAI key.
 
 ## Support & License
 

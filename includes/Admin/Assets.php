@@ -13,7 +13,6 @@ use VSA\SmartSeoSuite\Core\RestApi;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Core\Variables;
 use VSA\SmartSeoSuite\Modules\InstantIndexing\InstantIndexingModule;
-use VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -62,8 +61,6 @@ final class Assets {
 		$integrations = Settings::get_integrations();
 		$integrations['gemini_api_key']    = Settings::mask_secret( $integrations['gemini_api_key'] );
 		$integrations['openai_api_key']    = Settings::mask_secret( $integrations['openai_api_key'] );
-		$integrations['gsc_client_secret'] = Settings::mask_secret( $integrations['gsc_client_secret'] );
-		unset( $integrations['gsc_access_token'], $integrations['gsc_refresh_token'] );
 
 		wp_localize_script(
 			'vsa-seo-admin-app',
@@ -88,7 +85,6 @@ final class Assets {
 				'indexnowKey'  => InstantIndexingModule::get_or_create_key(),
 				'indexnowLog'  => InstantIndexingModule::get_log(),
 				'wizardDone'   => (bool) get_option( 'vsa_seo_wizard_completed', false ),
-				'gscRedirect'  => SearchConsoleModule::get_redirect_uri(),
 				'i18n'         => array(
 					'saving'      => __( 'Saving...', 'vsa-smart-seo-suite' ),
 					'saveChanges' => __( 'Save Changes', 'vsa-smart-seo-suite' ),

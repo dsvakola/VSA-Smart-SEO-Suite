@@ -29,7 +29,6 @@ Nothing is sent to an external service unless you enable and configure the featu
 | IndexNow (`api.indexnow.org`) | Instant Indexing is on and a post is published or updated | The post URL and your IndexNow key |
 | Google Gemini API | You add your own key and click an AI button | The post title, a content snippet and the focus keyword you chose |
 | OpenAI API | You select OpenAI, add your own key and click an AI button | The same as above |
-| Google Search Console API | You connect your own Google OAuth app | Your OAuth credentials, to read search statistics for your own property |
 
 Each provider handles that data under its own privacy policy:
 [IndexNow](https://www.indexnow.org/terms), [Google](https://policies.google.com/privacy), [Gemini API](https://ai.google.dev/gemini-api/terms), [OpenAI](https://openai.com/policies/terms-of-use).

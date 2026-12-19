@@ -29,7 +29,7 @@ final class Settings {
 	 * @return string[]
 	 */
 	public static function get_secret_keys() {
-		return array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret', 'gsc_access_token', 'gsc_refresh_token' );
+		return array( 'gemini_api_key', 'openai_api_key' );
 	}
 
 	/**
@@ -67,7 +67,6 @@ final class Settings {
 			'image_seo'        => true,
 			'link_counter'     => true,
 			'content_ai'       => false,
-			'search_console'   => false,
 			'role_manager'     => true,
 		);
 	}
@@ -152,12 +151,6 @@ final class Settings {
 			'gemini_model'      => 'gemini-3.5-flash-lite',
 			'openai_api_key'    => '',
 			'openai_model'      => 'gpt-4o-mini',
-			'gsc_client_id'     => '',
-			'gsc_client_secret' => '',
-			'gsc_site_url'      => home_url( '/' ),
-			'gsc_access_token'  => '',
-			'gsc_refresh_token' => '',
-			'gsc_token_expires' => 0,
 		);
 	}
 
@@ -487,22 +480,14 @@ final class Settings {
 			$clean['ai_provider'] = $input['ai_provider'];
 		}
 
-		$text_fields = array( 'gemini_model', 'openai_model', 'gsc_client_id' );
+		$text_fields = array( 'gemini_model', 'openai_model' );
 		foreach ( $text_fields as $field ) {
 			if ( isset( $input[ $field ] ) ) {
 				$clean[ $field ] = sanitize_text_field( (string) $input[ $field ] );
 			}
 		}
 
-		if ( isset( $input['gsc_site_url'] ) ) {
-			$site_input = trim( (string) $input['gsc_site_url'] );
-			// Domain properties use the "sc-domain:" form, which is not a URL.
-			$clean['gsc_site_url'] = 0 === strpos( $site_input, 'sc-domain:' )
-				? 'sc-domain:' . preg_replace( '/[^a-z0-9.\-]/i', '', substr( $site_input, 10 ) )
-				: esc_url_raw( $site_input );
-		}
-
-		$secret_fields = array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret' );
+		$secret_fields = array( 'gemini_api_key', 'openai_api_key' );
 		foreach ( $secret_fields as $field ) {
 			if ( isset( $input[ $field ] ) ) {
 				$raw_val = sanitize_text_field( (string) $input[ $field ] );
@@ -511,10 +496,6 @@ final class Settings {
 					$clean[ $field ] = $raw_val;
 				}
 			}
-		}
-
-		if ( $clean['gsc_site_url'] !== $current['gsc_site_url'] || $clean['gsc_client_id'] !== $current['gsc_client_id'] ) {
-			\VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule::clear_cache();
 		}
 
 		self::save_integrations( $clean );
