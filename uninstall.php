@@ -43,6 +43,8 @@ $vsa_seo_options = array(
 	'vsa_seo_general',
 	'vsa_seo_titles',
 	'vsa_seo_related',
+	'vsa_seo_stats_settings',
+	'vsa_seo_stats_salt',
 	'vsa_seo_related_cache_ver',
 	'vsa_seo_integrations',
 	'vsa_seo_indexnow_log',
@@ -65,6 +67,8 @@ foreach ( $vsa_seo_options as $vsa_seo_option ) {
 $vsa_seo_tables = array(
 	$wpdb->prefix . 'vsa_seo_redirects',
 	$wpdb->prefix . 'vsa_seo_404_logs',
+	$wpdb->prefix . 'vsa_seo_stats',
+	$wpdb->prefix . 'vsa_seo_stats_seen',
 	$wpdb->prefix . 'vsa_seo_links',
 );
 

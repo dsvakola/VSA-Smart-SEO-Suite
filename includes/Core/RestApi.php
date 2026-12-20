@@ -219,6 +219,16 @@ final class RestApi {
 				'permission_callback' => array( __CLASS__, 'can_manage_options' ),
 			)
 		);
+
+		register_rest_route(
+			self::NAMESPACE,
+			'/stats/report',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( __CLASS__, 'stats_report' ),
+				'permission_callback' => array( __CLASS__, 'can_view_stats' ),
+			)
+		);
 	}
 
 	/**
@@ -264,6 +274,7 @@ final class RestApi {
 				'general'      => Settings::get_general(),
 				'titles'       => Settings::get_titles(),
 				'related'      => Settings::get_related(),
+				'stats'        => Settings::get_stats(),
 				'integrations' => $integrations,
 			)
 		);
@@ -302,6 +313,9 @@ final class RestApi {
 				break;
 			case 'related':
 				$saved = Settings::update_related( $data );
+				break;
+			case 'stats':
+				$saved = Settings::update_stats( $data );
 				break;
 			case 'integrations':
 				$saved = Settings::update_integrations( $data );
@@ -728,4 +742,24 @@ final class RestApi {
 		);
 	}
 
+
+	/**
+	 * Who may read the statistics.
+	 *
+	 * @return bool
+	 */
+	public static function can_view_stats() {
+		return current_user_can( 'vsa_seo_view_analytics' ) || current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * Website statistics for the last N days.
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return \WP_REST_Response
+	 */
+	public static function stats_report( \WP_REST_Request $request ) {
+		$days = absint( $request->get_param( 'days' ) );
+		return rest_ensure_response( \VSA\SmartSeoSuite\Database\StatsRepository::report( $days ? $days : 30 ) );
+	}
 }

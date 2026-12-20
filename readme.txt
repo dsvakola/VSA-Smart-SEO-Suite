@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.2
+Stable tag: 1.4.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,10 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.4.0 =
+* New: Website Statistics module (off by default). Cookie-free page views, unique visitors, views per visitor, visits from search engines, traffic sources, referring websites, entry pages, devices, browsers, operating systems, countries (when your host or CDN provides them) and 404 trends, with Today / 7 / 30 / 90 days / 12 months ranges and comparison with the previous period.
+* Works with page caching, filters bots and crawlers, stores only daily totals, and deletes old data automatically.
 
 = 1.3.2 =
 * Added: privacy-policy.md and a link on the Credits tab.

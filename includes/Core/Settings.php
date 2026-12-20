@@ -64,6 +64,7 @@ final class Settings {
 			'monitor_404'      => true,
 			'breadcrumbs'      => true,
 			'related_posts'    => false,
+			'statistics'       => false,
 			'image_seo'        => true,
 			'link_counter'     => true,
 			'content_ai'       => false,
@@ -176,6 +177,46 @@ final class Settings {
 	public static function is_module_enabled( $module_id ) {
 		$modules = self::get_modules();
 		return ! empty( $modules[ $module_id ] );
+	}
+
+	/**
+	 * Default Website Statistics settings.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_stats() {
+		return array(
+			'exclude_logged_in' => true,
+			'respect_dnt'       => false,
+			'retention_days'    => 400,
+		);
+	}
+
+	/**
+	 * Website Statistics settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_stats() {
+		$saved = get_option( 'vsa_seo_stats_settings', array() );
+		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::get_default_stats() );
+	}
+
+	/**
+	 * Saves Website Statistics settings.
+	 *
+	 * @param array<string, mixed> $input Raw input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_stats( array $input ) {
+		$cur   = self::get_stats();
+		$clean = array(
+			'exclude_logged_in' => isset( $input['exclude_logged_in'] ) ? (bool) $input['exclude_logged_in'] : $cur['exclude_logged_in'],
+			'respect_dnt'       => isset( $input['respect_dnt'] ) ? (bool) $input['respect_dnt'] : $cur['respect_dnt'],
+			'retention_days'    => isset( $input['retention_days'] ) ? max( 30, min( 1825, absint( $input['retention_days'] ) ) ) : $cur['retention_days'],
+		);
+		update_option( 'vsa_seo_stats_settings', $clean, false );
+		return self::get_stats();
 	}
 
 	/**

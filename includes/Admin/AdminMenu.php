@@ -41,11 +41,13 @@ final class AdminMenu {
 		$full_access = current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' );
 		$cap         = current_user_can( 'vsa_seo_manage_options' ) ? 'vsa_seo_manage_options' : 'manage_options';
 
-		// Users who hold only the Redirects capability still get a working menu.
+		// Users who hold only the Redirects or Statistics capability still get a working menu.
 		if ( ! $full_access ) {
 			$limited_cap = '';
 			if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
 				$limited_cap = 'vsa_seo_manage_redirects';
+			} elseif ( current_user_can( 'vsa_seo_view_analytics' ) ) {
+				$limited_cap = 'vsa_seo_view_analytics';
 			}
 			if ( '' === $limited_cap ) {
 				return;
@@ -64,6 +66,9 @@ final class AdminMenu {
 			}
 			if ( current_user_can( 'vsa_seo_manage_redirects' ) && Settings::is_module_enabled( 'monitor_404' ) ) {
 				add_submenu_page( self::MENU_SLUG, __( '404 Monitor', 'vsa-smart-seo-suite' ), __( '404 Monitor', 'vsa-smart-seo-suite' ), 'vsa_seo_manage_redirects', self::MENU_SLUG . '&tab=monitor404', array( __CLASS__, 'render_page' ) );
+			}
+			if ( current_user_can( 'vsa_seo_view_analytics' ) ) {
+				add_submenu_page( self::MENU_SLUG, __( 'Website Statistics', 'vsa-smart-seo-suite' ), __( 'Website Statistics', 'vsa-smart-seo-suite' ), 'vsa_seo_view_analytics', self::MENU_SLUG . '&tab=statistics', array( __CLASS__, 'render_page' ) );
 			}
 			return;
 		}
@@ -102,6 +107,15 @@ final class AdminMenu {
 			__( 'Titles & Meta', 'vsa-smart-seo-suite' ),
 			$cap,
 			self::MENU_SLUG . '&tab=titles',
+			array( __CLASS__, 'render_page' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'Website Statistics', 'vsa-smart-seo-suite' ),
+			__( 'Website Statistics', 'vsa-smart-seo-suite' ),
+			current_user_can( 'vsa_seo_view_analytics' ) ? 'vsa_seo_view_analytics' : $cap,
+			self::MENU_SLUG . '&tab=statistics',
 			array( __CLASS__, 'render_page' )
 		);
 
@@ -193,12 +207,15 @@ final class AdminMenu {
 	 */
 	private static function get_allowed_tabs() {
 		if ( current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' ) ) {
-			return array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
+			return array( 'dashboard', 'statistics', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
 		}
 		$tabs = array();
 		if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
 			$tabs[] = 'redirections';
 			$tabs[] = 'monitor404';
+		}
+		if ( current_user_can( 'vsa_seo_view_analytics' ) ) {
+			$tabs[] = 'statistics';
 		}
 		return $tabs;
 	}
@@ -248,7 +265,7 @@ final class AdminMenu {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard';
-		$allowed    = array( 'dashboard', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
+		$allowed    = array( 'dashboard', 'statistics', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
 		if ( ! in_array( $active_tab, $allowed, true ) ) {
 			$active_tab = 'dashboard';
 		}
@@ -258,6 +275,7 @@ final class AdminMenu {
 
 		$tabs = array(
 			'dashboard'    => __( 'Dashboard & Modules', 'vsa-smart-seo-suite' ),
+			'statistics'   => __( 'Website Statistics', 'vsa-smart-seo-suite' ),
 			'wizard'       => __( 'Setup Wizard', 'vsa-smart-seo-suite' ),
 			'general'      => __( 'General Settings', 'vsa-smart-seo-suite' ),
 			'titles'       => __( 'Titles & Meta', 'vsa-smart-seo-suite' ),

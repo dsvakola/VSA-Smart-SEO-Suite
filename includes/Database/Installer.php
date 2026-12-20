@@ -90,7 +90,27 @@ final class Installer {
 			KEY link_type_idx (link_type)
 		) {$charset_collate};";
 
+		$table_stats = $wpdb->prefix . 'vsa_seo_stats';
+		$table_seen  = $wpdb->prefix . 'vsa_seo_stats_seen';
+
+		$sql_stats = "CREATE TABLE {$table_stats} (
+			day date NOT NULL,
+			metric varchar(20) NOT NULL,
+			item varchar(191) NOT NULL,
+			hits int(10) unsigned NOT NULL DEFAULT 0,
+			PRIMARY KEY  (day,metric,item),
+			KEY metric_day (metric,day)
+		) {$charset_collate};";
+
+		$sql_seen = "CREATE TABLE {$table_seen} (
+			day date NOT NULL,
+			vhash char(32) NOT NULL,
+			PRIMARY KEY  (day,vhash)
+		) {$charset_collate};";
+
 		dbDelta( $sql_redirects );
+		dbDelta( $sql_stats );
+		dbDelta( $sql_seen );
 		dbDelta( $sql_404 );
 		dbDelta( $sql_links );
 

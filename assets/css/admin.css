@@ -633,3 +633,15 @@
 .vsa-seo-roles-table td:first-child {
 	width: 18%;
 }
+
+/* Website Statistics */
+.vsa-seo-stats-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
+.vsa-seo-stats-cards .vsa-seo-section-card{margin:0}
+.vsa-seo-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.vsa-seo-stats-grid .vsa-seo-section-card{margin:0}
+.vsa-seo-stats-bars{display:flex;flex-direction:column;gap:6px}
+.vsa-seo-stats-bar{position:relative;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:28px;padding:4px 8px;border-radius:5px;background:#f1f5f9;overflow:hidden}
+.vsa-seo-stats-bar-fill{position:absolute;left:0;top:0;bottom:0;background:#dbeafe;border-radius:5px}
+.vsa-seo-stats-bar-label,.vsa-seo-stats-bar-value{position:relative;font-size:13px}
+.vsa-seo-stats-bar-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vsa-seo-stats-bar-value{flex-shrink:0;color:#475569;font-variant-numeric:tabular-nums}

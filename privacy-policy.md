@@ -20,6 +20,8 @@ All of it is removed when you delete the plugin from the Plugins screen.
 
 The plugin sets no cookies and collects no personal data about site visitors.
 
+If you switch on **Website Statistics**, a small script on each page reports the page address, the referring website and whether the page was a 404 to your own server. The plugin stores only daily totals (for example "120 views of /about/ on 1 June"). To count unique visitors it keeps a one-way hash of the IP address and browser made with a secret that changes every day; these hashes are deleted after two days and cannot be turned back into an IP address. Nothing is sent to any other company. Bots are ignored, and you can choose to ignore logged-in users and browsers that send "Do Not Track".
+
 ## Optional external services (opt-in)
 
 Nothing is sent to an external service unless you enable and configure the feature:

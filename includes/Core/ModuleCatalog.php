@@ -53,6 +53,14 @@ final class ModuleCatalog {
 				'ready'       => true,
 				'phase'       => 3,
 			),
+			'statistics'       => array(
+				'id'          => 'statistics',
+				'name'        => __( 'Website Statistics', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Cookie-free visitor statistics: page views, visitors, top pages, referrers, search engines, devices and 404 trends. No personal data stored.', 'vsa-smart-seo-suite' ),
+				'category'    => 'tools',
+				'ready'       => true,
+				'phase'       => 4,
+			),
 			'related_posts'    => array(
 				'id'          => 'related_posts',
 				'name'        => __( 'Related Posts', 'vsa-smart-seo-suite' ),

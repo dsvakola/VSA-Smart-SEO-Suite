@@ -20,6 +20,9 @@
 		general: Object.assign({}, cfg.general || {}),
 		titles: Object.assign({}, cfg.titles || {}),
 		related: Object.assign({}, cfg.related || {}),
+		stats: Object.assign({}, cfg.stats || {}),
+		statsReport: { loaded: false, loading: false, data: null, error: '' },
+		statsDays: 30,
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
@@ -42,6 +45,7 @@
 		general: JSON.stringify(state.general),
 		titles: JSON.stringify(state.titles),
 		related: JSON.stringify(state.related),
+		stats: JSON.stringify(state.stats),
 		integrations: JSON.stringify(state.integrations),
 		roles: JSON.stringify(state.roles)
 	};
@@ -577,6 +581,265 @@
 			]),
 			buildActionBar('titles', function () { saveSection('titles'); })
 		]);
+	}
+
+	function svgEl(tag, attrs, children) {
+		const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+		Object.keys(attrs || {}).forEach(function (k) {
+			if (attrs[k] !== null && attrs[k] !== undefined) {
+				node.setAttribute(k, String(attrs[k]));
+			}
+		});
+		(children || []).forEach(function (c) { if (c) { node.appendChild(c); } });
+		return node;
+	}
+
+	function fmtNum(n) {
+		return Number(n || 0).toLocaleString();
+	}
+
+	function decodePath(p) {
+		try { return decodeURIComponent(p); } catch (e) { return p; }
+	}
+
+	async function loadStatsReport() {
+		if (state.statsReport.loading) { return; }
+		state.statsReport.loading = true;
+		render();
+		try {
+			const res = await apiGet('stats/report?days=' + state.statsDays);
+			state.statsReport = { loaded: true, loading: false, data: res, error: '' };
+		} catch (err) {
+			state.statsReport = { loaded: true, loading: false, data: null, error: err.message || cfg.i18n.error };
+		}
+		render();
+	}
+
+	function statsLineChart(daily, series) {
+		const w = 900;
+		const hgt = 230;
+		const padL = 48;
+		const padR = 16;
+		const padT = 16;
+		const padB = 30;
+		if (!Array.isArray(daily) || daily.length < 2) {
+			return h('p', { className: 'vsa-seo-help' }, 'Choose a range of 7 days or more to see the trend.');
+		}
+		let maxV = 1;
+		series.forEach(function (sr) { daily.forEach(function (d) { maxV = Math.max(maxV, Number(d[sr.key] || 0)); }); });
+		// Round the top of the axis up so the 4 grid steps are whole numbers.
+		maxV = Math.max(4, Math.ceil(maxV / 4) * 4);
+		const stepX = (w - padL - padR) / (daily.length - 1);
+		const xOf = function (i) { return Math.round(padL + i * stepX); };
+		const yOf = function (v) { return Math.round(hgt - padB - (v / maxV) * (hgt - padT - padB)); };
+		const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + hgt, role: 'img', 'aria-label': 'Daily trend', style: 'width:100%;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' });
+		[0, 0.25, 0.5, 0.75, 1].forEach(function (f) {
+			const y = yOf(maxV * f);
+			svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: w - padR, y2: y, stroke: '#eef2f7', 'stroke-width': 1 }));
+			const t = svgEl('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#64748b' });
+			t.textContent = fmtNum(Math.round(maxV * f));
+			svg.appendChild(t);
+		});
+		const ticks = daily.length <= 8 ? daily.map(function (d, i) { return i; }) : [0, Math.round((daily.length - 1) / 3), Math.round(2 * (daily.length - 1) / 3), daily.length - 1];
+		ticks.forEach(function (i) {
+			const t = svgEl('text', { x: xOf(i), y: hgt - 9, 'text-anchor': i === 0 ? 'start' : (i === daily.length - 1 ? 'end' : 'middle'), 'font-size': 11, fill: '#64748b' });
+			t.textContent = daily[i].date;
+			svg.appendChild(t);
+		});
+		series.forEach(function (sr, si) {
+			const pts = daily.map(function (d, i) { return xOf(i) + ',' + yOf(Number(d[sr.key] || 0)); }).join(' ');
+			if (si === 0) {
+				svg.appendChild(svgEl('polygon', { fill: sr.color, 'fill-opacity': 0.08, points: xOf(0) + ',' + yOf(0) + ' ' + pts + ' ' + xOf(daily.length - 1) + ',' + yOf(0) }));
+			}
+			svg.appendChild(svgEl('polyline', { fill: 'none', stroke: sr.color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', points: pts }));
+			daily.forEach(function (d, i) {
+				const dot = svgEl('circle', { cx: xOf(i), cy: yOf(Number(d[sr.key] || 0)), r: daily.length > 60 ? 1.5 : 3, fill: sr.color });
+				const tip = svgEl('title');
+				tip.textContent = d.date + ' - ' + sr.label + ': ' + fmtNum(d[sr.key]);
+				dot.appendChild(tip);
+				svg.appendChild(dot);
+			});
+		});
+		return h('div', null, [
+			h('div', { style: 'display:flex;gap:16px;margin-bottom:8px;flex-wrap:wrap;' }, series.map(function (sr) {
+				return h('span', { style: 'display:inline-flex;align-items:center;gap:6px;font-size:13px;' }, [
+					h('span', { style: 'width:14px;height:3px;border-radius:2px;background:' + sr.color + ';display:inline-block;' }),
+					sr.label
+				]);
+			})),
+			svg
+		]);
+	}
+
+	function statsCard(label, value, prev, color, help) {
+		let delta = null;
+		if (typeof prev === 'number' && prev > 0) {
+			const pct = ((value - prev) / prev) * 100;
+			delta = h('span', { style: 'font-size:12px;font-weight:600;margin-left:8px;color:' + (Math.abs(pct) < 0.05 ? '#64748b' : (pct > 0 ? '#15803d' : '#b91c1c')) }, (pct > 0 ? '\u25B2 ' : (pct < 0 ? '\u25BC ' : '')) + Math.abs(pct).toFixed(1) + '%');
+		}
+		return h('div', { className: 'vsa-seo-section-card' }, [
+			h('div', { className: 'vsa-seo-help' }, label),
+			h('div', null, [h('strong', { style: 'font-size:26px;color:' + color + ';' }, fmtNum(value)), delta]),
+			h('div', { className: 'vsa-seo-help' }, help || (typeof prev === 'number' ? 'Previous period: ' + fmtNum(prev) : ''))
+		]);
+	}
+
+	function statsBars(title, rows, labelFn, empty) {
+		const max = rows.reduce(function (m, r) { return Math.max(m, r.hits); }, 1);
+		const total = rows.reduce(function (t, r) { return t + r.hits; }, 0) || 1;
+		return h('div', { className: 'vsa-seo-section-card vsa-seo-stats-block' }, [
+			h('h3', null, title),
+			rows.length ? h('div', { className: 'vsa-seo-stats-bars' }, rows.map(function (r) {
+				return h('div', { className: 'vsa-seo-stats-bar' }, [
+					h('div', { className: 'vsa-seo-stats-bar-fill', style: 'width:' + Math.max(2, Math.round((r.hits / max) * 100)) + '%' }),
+					h('span', { className: 'vsa-seo-stats-bar-label' }, labelFn ? labelFn(r) : r.item),
+					h('span', { className: 'vsa-seo-stats-bar-value' }, fmtNum(r.hits) + ' \u00B7 ' + Math.round((r.hits / total) * 100) + '%')
+				]);
+			})) : h('p', { className: 'vsa-seo-help' }, empty || 'No data for this period yet.')
+		]);
+	}
+
+	function renderStatisticsTab() {
+		const enabled = Boolean(state.modules.statistics);
+		if (enabled && !state.statsReport.loaded && !state.statsReport.loading) {
+			loadStatsReport();
+		}
+		const rep = state.statsReport.data;
+		let regionNames = null;
+		try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { regionNames = null; }
+		const site = window.location.origin;
+
+		const ranges = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months']];
+
+		const settingsCard = h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
+			h('h3', null, 'Statistics Settings'),
+			h('div', { className: 'vsa-seo-field' }, [
+				h('label', null, 'Module'),
+				h('div', null, [
+					h('label', { style: 'font-weight:400;display:flex;align-items:center;gap:8px;' }, [
+						h('input', {
+							type: 'checkbox', checked: enabled,
+							onChange: function (e) {
+								state.modules.statistics = e.target.checked;
+								state.statsReport.loaded = false;
+								saveSection('modules');
+							}
+						}),
+						enabled ? 'Counting visits is ON' : 'Counting visits is OFF (tick to switch on)'
+					])
+				])
+			]),
+			checkboxField('stats', 'exclude_logged_in', 'Ignore Logged-in Users', 'Do not count your own visits or those of other logged-in users (recommended).'),
+			checkboxField('stats', 'respect_dnt', 'Respect "Do Not Track"', 'Skip visitors whose browser sends a Do Not Track signal.'),
+			textField('stats', 'retention_days', 'Keep Statistics For (days)', 'Older daily totals are deleted automatically. 30 to 1825 days; default 400.', 'number'),
+			buildActionBar('stats', function () { saveSection('stats'); })
+		]);
+
+		const header = h('div', { className: 'vsa-seo-panel-header' }, [
+			h('div', null, [
+				h('h2', null, 'Website Statistics'),
+				h('p', { className: 'vsa-seo-panel-desc' }, 'Cookie-free visitor statistics counted on your own server. No personal data is stored, and it works with page caching. Bots and crawlers are filtered out.')
+			]),
+			enabled ? h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' }, ranges.map(function (r) {
+				return h('button', {
+					type: 'button',
+					className: 'button ' + (state.statsDays === r[0] ? 'button-primary' : 'button-secondary'),
+					onClick: function () { state.statsDays = r[0]; state.statsReport.loaded = false; loadStatsReport(); }
+				}, r[1]);
+			}).concat([h('button', { type: 'button', className: 'button button-secondary', onClick: function () { state.statsReport.loaded = false; loadStatsReport(); } }, 'Refresh')])) : null
+		]);
+
+		if (!enabled) {
+			return h('section', { className: 'vsa-seo-panel' }, [
+				header,
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Start counting your visitors'),
+					h('p', null, 'Switch on Website Statistics to see page views, unique visitors, your most-read pages, where visitors come from (Google, Bing, social media, other websites), their devices and browsers, and broken links (404) over time.'),
+					h('p', { className: 'vsa-seo-help' }, 'Privacy: no cookies, no IP addresses stored, nothing sent to other companies. Statistics start from the moment you switch it on.'),
+					h('button', {
+						type: 'button', className: 'button button-primary',
+						onClick: function () { state.modules.statistics = true; state.statsReport.loaded = false; saveSection('modules'); }
+					}, 'Switch on Website Statistics')
+				]),
+				settingsCard
+			]);
+		}
+
+		const body = [];
+		if (state.statsReport.loading && !rep) {
+			body.push(h('p', null, 'Loading statistics...'));
+		}
+		if (state.statsReport.error) {
+			body.push(h('div', { className: 'notice notice-warning inline' }, [h('p', null, state.statsReport.error)]));
+		}
+		if (rep && rep.summary) {
+			const s = rep.summary;
+			const pv = rep.previous || {};
+			body.push(h('p', { className: 'vsa-seo-help', style: 'margin:0 0 12px;' }, 'Period: ' + rep.range.start + ' to ' + rep.range.end + ' (compared with the previous ' + rep.days + ' days). Today so far: ' + fmtNum(rep.today.views) + ' views, ' + fmtNum(rep.today.visitors) + ' visitors.'));
+			body.push(h('div', { className: 'vsa-seo-stats-cards' }, [
+				statsCard('Page Views', s.views, pv.views, '#1d4ed8'),
+				statsCard('Unique Visitors', s.visitors, pv.visitors, '#0f766e'),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('div', { className: 'vsa-seo-help' }, 'Views per Visitor'),
+					h('div', null, [h('strong', { style: 'font-size:26px;color:#7c3aed;' }, s.visitors ? (s.views / s.visitors).toFixed(2) : '0')]),
+					h('div', { className: 'vsa-seo-help' }, pv.visitors ? 'Previous period: ' + (pv.views / pv.visitors).toFixed(2) : '')
+				]),
+				statsCard('Visits from Search Engines', s.search, pv.search, '#b45309'),
+				statsCard('404 Errors Seen', s.notfound, pv.notfound, '#b91c1c')
+			]));
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Views and Visitors per Day'),
+				statsLineChart(rep.daily || [], [
+					{ key: 'views', label: 'Page views', color: '#1d4ed8' },
+					{ key: 'visitors', label: 'Unique visitors', color: '#0f766e' },
+					{ key: 'search', label: 'From search engines', color: '#b45309' }
+				])
+			]));
+
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Top Pages'),
+				(rep.pages || []).length ? h('div', { className: 'vsa-seo-table-wrap' }, [
+					h('table', { className: 'vsa-seo-table' }, [
+						h('thead', null, [h('tr', null, [h('th', null, 'Page'), h('th', { style: 'width:120px;' }, 'Views'), h('th', { style: 'width:90px;' }, 'Share')])]),
+						h('tbody', null, rep.pages.map(function (p) {
+							const share = s.views ? Math.round((p.hits / s.views) * 1000) / 10 : 0;
+							return h('tr', null, [
+								h('td', null, [
+									h('a', { href: site + p.item, target: '_blank', rel: 'noopener noreferrer' }, p.title || decodePath(p.item)),
+									p.title ? h('div', { className: 'vsa-seo-help' }, decodePath(p.item)) : null
+								]),
+								h('td', null, fmtNum(p.hits)),
+								h('td', null, share + '%')
+							]);
+						}))
+					])
+				]) : h('p', { className: 'vsa-seo-help' }, 'No page views yet in this period. Visits are counted from the moment the module is switched on.')
+			]));
+
+			body.push(h('div', { className: 'vsa-seo-stats-grid' }, [
+				statsBars('Traffic Sources', rep.channels || []),
+				statsBars('Search Engines', rep.engines || [], null, 'No visits from search engines in this period yet.'),
+				statsBars('Referring Websites', rep.referrers || [], null, 'No visits from other websites in this period yet.'),
+				statsBars('Entry Pages', rep.landing || [], function (r) { return decodePath(r.item); }),
+				statsBars('Devices', rep.devices || []),
+				statsBars('Browsers', rep.browsers || []),
+				statsBars('Operating Systems', rep.os || []),
+				statsBars('Countries', rep.countries || [], function (r) {
+					try { return regionNames ? (regionNames.of(r.item) || r.item) : r.item; } catch (e) { return r.item; }
+				}, 'Country data appears when your host or CDN (for example Cloudflare) passes the visitor country to WordPress.')
+			]));
+
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin:18px 0;' }, [
+				h('h3', null, '404 Errors per Day'),
+				statsLineChart(rep.daily || [], [{ key: 'notfound', label: '404 pages seen by visitors', color: '#b91c1c' }]),
+				(rep.notfound || []).length ? h('div', { style: 'margin-top:14px;' }, [
+					statsBars('Most Requested Missing Pages', rep.notfound, function (r) { return decodePath(r.item); }),
+					h('p', { className: 'vsa-seo-help' }, 'Fix these in the 404 Monitor or Redirections tab.')
+				]) : null
+			]));
+		}
+
+		return h('section', { className: 'vsa-seo-panel' }, [header].concat(body).concat([settingsCard]));
 	}
 
 	function renderRelatedTab() {
@@ -1722,6 +1985,9 @@
 				break;
 			case 'titles':
 				view = renderTitlesTab();
+				break;
+			case 'statistics':
+				view = renderStatisticsTab();
 				break;
 			case 'related':
 				view = renderRelatedTab();

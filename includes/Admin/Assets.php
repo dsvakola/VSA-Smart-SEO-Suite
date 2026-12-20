@@ -74,6 +74,7 @@ final class Assets {
 				'general'      => Settings::get_general(),
 				'titles'       => Settings::get_titles(),
 				'related'      => Settings::get_related(),
+				'stats'        => Settings::get_stats(),
 				'postTypes'    => array_values( array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) ) ),
 				'integrations' => $integrations,
 				'variables'    => Variables::get_supported_tags(),
