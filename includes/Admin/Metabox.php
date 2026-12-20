@@ -133,6 +133,8 @@ final class Metabox {
 				'postType'           => $screen->post_type,
 				'restUrl'            => esc_url_raw( rest_url( RestApi::REST_NAMESPACE . '/' ) ),
 				'restNonce'          => wp_create_nonce( 'wp_rest' ),
+				'autoScore'          => \VSA\SmartSeoSuite\Core\Settings::is_module_enabled( 'auto_audit' ) && ! empty( \VSA\SmartSeoSuite\Core\Settings::get_audit()['auto_run'] ),
+				'storedScore'        => $post_id ? absint( get_post_meta( $post_id, PostMeta::KEY_SCORE, true ) ) : 0,
 				'siteName'           => get_bloginfo( 'name' ),
 				'siteDesc'           => get_bloginfo( 'description' ),
 				'siteUrl'            => home_url( '/' ),

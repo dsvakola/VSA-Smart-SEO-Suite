@@ -116,6 +116,7 @@ final class Gutenberg {
 				'logoUrl'            => esc_url( VSA_SEO_URL . 'assets/images/vsa-logo.png' ),
 				'restUrl'            => esc_url_raw( rest_url( RestApi::REST_NAMESPACE . '/' ) ),
 				'restNonce'          => wp_create_nonce( 'wp_rest' ),
+				'autoScore'          => \VSA\SmartSeoSuite\Core\Settings::is_module_enabled( 'auto_audit' ) && ! empty( \VSA\SmartSeoSuite\Core\Settings::get_audit()['auto_run'] ),
 			)
 		);
 	}

@@ -138,9 +138,10 @@ final class AuditService {
 	 * @param int    $after_id Return posts with ID greater than this.
 	 * @param int    $limit    Batch size.
 	 * @param int[]  $ids      Explicit IDs (list screen).
+	 * @param bool   $ids_only Return only ID, title and edit link (light request).
 	 * @return array<int, array<string, mixed>>
 	 */
-	public static function batch( $mode, $after_id, $limit, array $ids = array() ) {
+	public static function batch( $mode, $after_id, $limit, array $ids = array(), $ids_only = false ) {
 		$args = array_merge(
 			self::base_args(),
 			array(
@@ -177,7 +178,11 @@ final class AuditService {
 			if ( ! current_user_can( 'edit_post', $post->ID ) ) {
 				continue;
 			}
-			$out[] = self::describe( $post );
+			$out[] = $ids_only ? array(
+				'id'       => (int) $post->ID,
+				'title'    => self::plain_title( $post ),
+				'editLink' => get_edit_post_link( $post->ID, 'raw' ),
+			) : self::describe( $post );
 		}
 		return $out;
 	}
@@ -411,9 +416,13 @@ final class AuditService {
 			$kw        = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_KEYWORDS, true ) );
 			$candidate = ! empty( $kw['primary'] ) ? (string) $kw['primary'] : self::plain_title( $post );
 		}
-		$candidate = wp_strip_all_tags( $candidate );
-		if ( strlen( $candidate ) > 125 ) {
-			$candidate = rtrim( substr( $candidate, 0, 125 ) );
+		$candidate = trim( wp_strip_all_tags( $candidate ) );
+		// Cut by characters, never bytes, so titles in any script stay valid text.
+		if ( mb_strlen( $candidate, 'UTF-8' ) > 125 ) {
+			$candidate = rtrim( mb_substr( $candidate, 0, 125, 'UTF-8' ) );
+		}
+		if ( '' === wp_check_invalid_utf8( $candidate ) ) {
+			return '';
 		}
 		return ucfirst( $candidate );
 	}
@@ -427,13 +436,13 @@ final class AuditService {
 	private static function make_description( \WP_Post $post ) {
 		$text = '' !== trim( $post->post_excerpt ) ? $post->post_excerpt : $post->post_content;
 		$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( strip_shortcodes( $text ) ) ) );
-		if ( strlen( $text ) < 40 ) {
+		if ( mb_strlen( $text, 'UTF-8' ) < 40 ) {
 			return '';
 		}
-		if ( strlen( $text ) > 155 ) {
-			$cut  = substr( $text, 0, 155 );
-			$pos  = strrpos( $cut, ' ' );
-			$text = rtrim( false !== $pos && $pos > 100 ? substr( $cut, 0, $pos ) : $cut, ' ,;:-' ) . '...';
+		if ( mb_strlen( $text, 'UTF-8' ) > 155 ) {
+			$cut  = mb_substr( $text, 0, 155, 'UTF-8' );
+			$pos  = mb_strrpos( $cut, ' ', 0, 'UTF-8' );
+			$text = rtrim( false !== $pos && $pos > 100 ? mb_substr( $cut, 0, $pos, 'UTF-8' ) : $cut, ' ,;:-' ) . '...';
 		}
 		return $text;
 	}
@@ -476,7 +485,7 @@ final class AuditService {
 					}
 					$src = preg_match( '/\ssrc\s*=\s*["\']([^"\']+)["\']/i', $tag, $s ) ? $s[1] : '';
 					$alt = self::make_alt( $att_id, $src, $post );
-					if ( '' === $alt ) {
+					if ( '' === trim( esc_attr( $alt ) ) ) {
 						return $tag;
 					}
 					$changes['alt'][] = array(

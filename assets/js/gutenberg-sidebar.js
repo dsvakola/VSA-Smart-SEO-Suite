@@ -31,6 +31,20 @@
 	const { useSelect, useDispatch, dispatch, select: dataSelect, subscribe } = wp.data;
 	const { useEntityProp } = wp.coreData;
 	const cfg = window.vsaSeoEditorData || {};
+	let autoScored = false;
+
+	// When "Score Automatically" is on, store the score of an unscored post as soon as it is opened.
+	function autoStoreScore(postId, score, insights) {
+		if (!cfg.autoScore || !postId || !score) {
+			return;
+		}
+		fetch(cfg.restUrl + 'audit/score-post', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': cfg.restNonce },
+			body: JSON.stringify({ id: postId, score: score, insights: insights })
+		}).catch(function () {});
+	}
 
 	function safeParseJson(str, fallback) {
 		if (!str || typeof str !== 'string') {
@@ -267,6 +281,18 @@
 				}));
 			}
 		}, [analysis.seoScore, analysis.insightsScore, postInfo.dirty]);
+
+		// Fill in the score of a post that has none yet, without marking it as changed.
+		useEffect(function () {
+			if (autoScored || postInfo.dirty || !postInfo.content || Number(safeMeta._vsa_seo_score || 0) > 0 || !analysis.seoScore) {
+				return undefined;
+			}
+			const timer = setTimeout(function () {
+				autoScored = true;
+				autoStoreScore(postInfo.postId, analysis.seoScore, analysis.insightsScore);
+			}, 3000);
+			return function () { clearTimeout(timer); };
+		}, [analysis.seoScore, postInfo.content]);
 
 		// Keep dual top-toolbar badges mounted and updated.
 		useEffect(function () {

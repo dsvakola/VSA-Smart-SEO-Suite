@@ -90,7 +90,31 @@
 	}
 
 	/**
-	 * Walks through all posts. opts: mode ('unscored'|'all'), onItem(item, saved), shouldStop(), onError(err).
+	 * Loads full data for the given IDs. If the group fails, loads them one by one,
+	 * so one broken post never blocks the rest. Returns { items, ctx, failed }.
+	 */
+	async function loadItems(cfg, list) {
+		const ids = list.map(function (x) { return x.id; });
+		try {
+			const b = await call(cfg, 'GET', 'audit/batch?ids=' + ids.join(','));
+			return { items: b.items, ctx: b.context, failed: [] };
+		} catch (err) {
+			const out = { items: [], ctx: null, failed: [] };
+			for (let i = 0; i < list.length; i++) {
+				try {
+					const one = await call(cfg, 'GET', 'audit/batch?ids=' + list[i].id);
+					out.items = out.items.concat(one.items);
+					out.ctx = one.context;
+				} catch (e) {
+					out.failed.push({ id: list[i].id, title: list[i].title, editLink: list[i].editLink, reason: 'The server could not send this post.' });
+				}
+			}
+			return out;
+		}
+	}
+
+	/**
+	 * Walks through all posts. opts: mode ('unscored'|'all'), onItem(item, saved), onFail(info), shouldStop().
 	 */
 	async function run(cfg, opts) {
 		let after = 0;
@@ -99,23 +123,50 @@
 			if (opts.shouldStop && opts.shouldStop()) {
 				return { done: done, stopped: true };
 			}
-			const batch = await call(cfg, 'GET', 'audit/batch?mode=' + (opts.mode || 'unscored') + '&limit=3&after_id=' + after);
-			if (!batch.items.length) {
+			const list = await call(cfg, 'GET', 'audit/batch?ids_only=1&mode=' + (opts.mode || 'unscored') + '&limit=3&after_id=' + after);
+			if (!list.items.length) {
 				return { done: done, stopped: false };
 			}
-			const saved = await scoreAndSave(cfg, batch.items, batch.context);
-			batch.items.forEach(function (it) {
+			const loaded = await loadItems(cfg, list.items);
+			const rows = [];
+			const ok = [];
+			loaded.items.forEach(function (it) {
+				try {
+					rows.push(scoreItem(it, loaded.ctx));
+					ok.push(it);
+				} catch (e) {
+					loaded.failed.push({ id: it.id, title: it.title, editLink: it.editLink, reason: 'Its content could not be analysed.' });
+				}
+			});
+			let saved = [];
+			if (rows.length) {
+				const res = await call(cfg, 'POST', 'audit/save', { items: rows });
+				saved = res.saved || [];
+			}
+			ok.forEach(function (it) {
 				const s = saved.find(function (x) { return x.id === it.id; }) || null;
 				done++;
 				if (opts.onItem) {
 					opts.onItem(it, s);
 				}
 			});
-			after = batch.last_id;
+			loaded.failed.forEach(function (f) {
+				if (opts.onFail) {
+					opts.onFail(f);
+				}
+			});
+			after = list.last_id;
 			// Gentle pace so shared hosting and firewalls are never flooded.
 			await sleep(PAUSE_MS);
 		}
 	}
 
-	window.VsaSeoAudit = { sleep: sleep, call: call, scoreItem: scoreItem, scoreAndSave: scoreAndSave, run: run };
+	/**
+	 * Scores one post that is open in the editor and stores the result without marking the post as changed.
+	 */
+	async function saveOne(cfg, id, score, insights) {
+		return call(cfg, 'POST', 'audit/save', { items: [{ id: id, score: score, insights: insights }] });
+	}
+
+	window.VsaSeoAudit = { sleep: sleep, call: call, saveOne: saveOne, scoreItem: scoreItem, scoreAndSave: scoreAndSave, run: run };
 })(window);

@@ -72,6 +72,17 @@ final class AuditRest {
 		);
 		register_rest_route(
 			$ns,
+			'/audit/score-post',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( __CLASS__, 'safe_score_post' ),
+				'permission_callback' => static function ( \WP_REST_Request $request ) {
+					return current_user_can( 'edit_post', absint( $request->get_param( 'id' ) ) );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
 			'/audit/undo',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -90,7 +101,7 @@ final class AuditRest {
 	 */
 	public static function __callStatic( $method, $args ) {
 		$target = substr( $method, 5 );
-		if ( 0 !== strpos( $method, 'safe_' ) || ! in_array( $target, array( 'summary', 'batch', 'save', 'issues', 'fix', 'undo' ), true ) ) {
+		if ( 0 !== strpos( $method, 'safe_' ) || ! in_array( $target, array( 'summary', 'batch', 'save', 'issues', 'fix', 'undo', 'score_post' ), true ) ) {
 			return new \WP_Error( 'vsa_seo_bad_call', 'Unknown handler.', array( 'status' => 500 ) );
 		}
 		ob_start();
@@ -138,7 +149,7 @@ final class AuditRest {
 		$ids   = array_filter( array_map( 'absint', explode( ',', (string) $request->get_param( 'ids' ) ) ) );
 		$ids   = array_slice( array_values( $ids ), 0, 10 );
 		$mode  = 'all' === $request->get_param( 'mode' ) ? 'all' : 'unscored';
-		$items = AuditService::batch( $mode, absint( $request->get_param( 'after_id' ) ), (int) ( $request->get_param( 'limit' ) ? $request->get_param( 'limit' ) : 5 ), $ids );
+		$items = AuditService::batch( $mode, absint( $request->get_param( 'after_id' ) ), (int) ( $request->get_param( 'limit' ) ? $request->get_param( 'limit' ) : 5 ), $ids, (bool) $request->get_param( 'ids_only' ) );
 		$last  = $items ? (int) end( $items )['id'] : 0;
 		return rest_ensure_response(
 			array(
@@ -173,6 +184,26 @@ final class AuditRest {
 			}
 		}
 		return rest_ensure_response( array( 'saved' => $out ) );
+	}
+
+	/**
+	 * Stores the score the editor calculated when an unscored post is opened,
+	 * without marking the post as changed. Only when "Score Automatically" is on.
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function score_post( \WP_REST_Request $request ) {
+		$err = self::guard();
+		if ( $err ) {
+			return $err;
+		}
+		$cfg = Settings::get_audit();
+		if ( empty( $cfg['auto_run'] ) ) {
+			return new \WP_Error( 'vsa_seo_auto_off', __( 'Automatic scoring is switched off.', 'vsa-smart-seo-suite' ), array( 'status' => 400 ) );
+		}
+		$res = AuditService::save_result( absint( $request->get_param( 'id' ) ), (int) $request->get_param( 'score' ), (int) $request->get_param( 'insights' ) );
+		return $res ? rest_ensure_response( $res ) : new \WP_Error( 'vsa_seo_forbidden', __( 'You cannot edit this post.', 'vsa-smart-seo-suite' ), array( 'status' => 403 ) );
 	}
 
 	/**

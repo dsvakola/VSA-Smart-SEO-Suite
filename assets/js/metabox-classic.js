@@ -2,6 +2,19 @@
 	'use strict';
 
 	const cfg = window.vsaSeoClassicData || {};
+
+	// When "Score Automatically" is on, store the score of an unscored post as soon as it is opened.
+	function autoStoreScore(postId, score, insights) {
+		if (!cfg.autoScore || !postId || !score) {
+			return;
+		}
+		fetch(cfg.restUrl + 'audit/score-post', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': cfg.restNonce },
+			body: JSON.stringify({ id: postId, score: score, insights: insights })
+		}).catch(function () {});
+	}
 	const root = document.getElementById('vsa-seo-classic-root');
 	if (!root || !window.VsaSeoAnalyzer) {
 		return;
@@ -648,4 +661,11 @@
 	}
 
 	render();
+
+	if (!Number(cfg.storedScore || 0)) {
+		window.setTimeout(function () {
+			const a = runAnalysis();
+			autoStoreScore(cfg.postId, a.seoScore, a.insightsScore);
+		}, 3000);
+	}
 })(window);

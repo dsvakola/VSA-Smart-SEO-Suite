@@ -24,7 +24,7 @@
 		statsReport: { loaded: false, loading: false, data: null, error: '' },
 		statsDays: 30,
 		audit: Object.assign({}, cfg.audit || {}),
-		auditUi: { summary: null, loading: false, running: false, stop: false, done: 0, mode: 'unscored', log: [], issues: null, issuesPage: 1, preview: null, busy: false, error: '' },
+		auditUi: { summary: null, loading: false, running: false, stop: false, done: 0, mode: 'unscored', log: [], issues: null, issuesPage: 1, preview: null, busy: false, error: '', failed: [] },
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
@@ -887,6 +887,7 @@
 		ui.done = 0;
 		ui.mode = mode;
 		ui.log = [];
+		ui.failed = [];
 		ui.error = '';
 		render();
 		try {
@@ -898,6 +899,10 @@
 					ui.log.unshift({ title: item.title || '(no title)', score: saved ? saved.score : 0, missing: saved ? saved.missingAlt : 0 });
 					ui.log = ui.log.slice(0, 8);
 					if (ui.done % 5 === 0) { render(); }
+				},
+				onFail: function (info) {
+					ui.failed.push(info);
+					render();
 				}
 			});
 		} catch (err) {
@@ -999,7 +1004,7 @@
 			]),
 			h('div', { className: 'vsa-seo-field' }, [h('label', null, 'Check These Content Types'), h('div', null, typeBoxes)]),
 			checkboxField('audit', 'include_drafts', 'Include Drafts', 'Also audit drafts, pending and scheduled items, not only published ones.'),
-			checkboxField('audit', 'auto_run', 'Score Automatically', 'When you open the Posts or Pages list, any "N/A" score shown on that screen is calculated in the background. No edits are made.'),
+			checkboxField('audit', 'auto_run', 'Score Automatically', 'Fills in "N/A" scores in the background when you open the Posts or Pages list, and when you open a post or page in the editor. Only the score is stored: your content is never edited.'),
 			checkboxField('audit', 'allow_alt_fix', 'Allow Alt Text Fixes', 'OFF by default. When ticked, you can add missing alt text to featured and embedded images. Each change is previewed first and can be undone.'),
 			checkboxField('audit', 'allow_desc_fix', 'Allow Meta Description Fixes', 'OFF by default. When ticked, you can fill an EMPTY meta description from the excerpt or opening text. Existing descriptions are never changed.'),
 			buildActionBar('audit', function () { saveSection('audit'); })
@@ -1047,6 +1052,12 @@
 			ui.log.length ? h('ul', { className: 'vsa-seo-audit-log' }, ui.log.map(function (l) {
 				return h('li', null, l.title + ' \u2014 ' + (l.score ? l.score + ' / 100' : 'no score (empty)') + (l.missing ? ' \u00B7 ' + l.missing + ' image(s) without alt text' : ''));
 			})) : null,
+			ui.failed.length ? h('div', { className: 'notice notice-warning inline', style: 'margin:10px 0;' }, [
+				h('p', null, ui.failed.length + ' item(s) could not be scored and were skipped. Open them in the editor: the score is filled in when the post is opened.'),
+				h('ul', { className: 'vsa-seo-audit-log' }, ui.failed.map(function (f) {
+					return h('li', null, [h('a', { href: f.editLink, target: '_blank', rel: 'noopener noreferrer' }, f.title || ('Post #' + f.id)), ' \u2014 ' + f.reason]);
+				}))
+			]) : null,
 			h('p', { className: 'vsa-seo-help' }, 'Posts with no focus keyword score low because that check fails. Use Import & Export to bring over keywords from your previous SEO plugin, or set one in the editor.')
 		]));
 

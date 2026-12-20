@@ -15,7 +15,7 @@
 		}
 	});
 	// Only a few rows per visit, so opening the list never floods the server.
-	const ids = Object.keys(byId).slice(0, 6);
+	const ids = Object.keys(byId).slice(0, 40);
 	if (!ids.length) {
 		return;
 	}
