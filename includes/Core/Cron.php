@@ -55,6 +55,8 @@ final class Cron {
 	 */
 	public static function run_daily_maintenance() {
 		self::prune_404_logs();
+		$stats = Settings::get_stats();
+		\VSA\SmartSeoSuite\Database\StatsRepository::prune( (int) $stats['retention_days'] );
 	}
 
 	/**

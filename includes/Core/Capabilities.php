@@ -34,8 +34,8 @@ final class Capabilities {
 				'description' => __( 'Create, edit, delete redirects and review or clear 404 logs.', 'vsa-smart-seo-suite' ),
 			),
 			'vsa_seo_view_analytics'   => array(
-				'label'       => __( 'View Search Console & SEO Reports', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Inspect Search Console traffic metrics and sitewide SEO diagnostics.', 'vsa-smart-seo-suite' ),
+				'label'       => __( 'View Statistics & SEO Reports', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Inspect site statistics and sitewide SEO diagnostics.', 'vsa-smart-seo-suite' ),
 			),
 			'vsa_seo_use_ai'           => array(
 				'label'       => __( 'Use Optional BYOK Content AI', 'vsa-smart-seo-suite' ),

@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.5.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -25,7 +25,7 @@ Every feature is unlocked out of the box with zero paid subscriptions, zero feat
 * **Redirections & Auto-Pruned 404 Monitor:** 301/302/307/410/451 redirects, regex matching, automatic slug-change redirects, and lightweight aggregated 404 logging designed for shared hosting.
 * **Image SEO, Breadcrumbs & Link Counter:** Non-destructive alt/title fallback templates, `[vsa_seo_breadcrumbs]` shortcode, and internal link counting & suggestions.
 * **Setup Wizard & One-Click Importer:** Migrate titles, descriptions, focus keywords, canonicals, and redirects safely in batches.
-* **Optional BYOK Content AI & Google Search Console:** Bring your own Google Gemini or OpenAI API key, and optionally connect your own Google Cloud OAuth Client ID & Secret for Search Console metrics.
+* **Optional BYOK Content AI:** Bring your own Google Gemini or OpenAI API key for title, description, FAQ and outline suggestions.
 
 = Support =
 
@@ -47,9 +47,8 @@ All external integrations in VSA Smart SEO Suite are **strictly optional (opt-in
    * Only used when you select OpenAI, enter your own OpenAI API key, and click an AI suggestion button in the editor.
    * Terms & Privacy: [https://openai.com/policies/terms-of-use](https://openai.com/policies/terms-of-use)
 
-4. **Google Search Console API (`https://www.googleapis.com/webmasters/v3/` & `https://oauth2.googleapis.com/`) — Optional BYO OAuth**
-   * Only used when you configure your own Google Cloud OAuth 2.0 Client ID and Secret and authorize your site to view clicks, impressions, CTR, and average position inside the WordPress dashboard.
-   * Terms & Privacy: [https://policies.google.com/privacy](https://policies.google.com/privacy)
+
+Full policy: https://github.com/dsvakola/VSA-Smart-SEO-Suite/blob/main/privacy-policy.md
 
 == Installation ==
 
@@ -66,6 +65,20 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.5.0 =
+* New: Auto SEO Audit module (off by default). Scores every post and page (published and, optionally, drafts) with the same checks as the editor, so "N/A" scores in the Posts and Pages lists are filled in. Runs a few posts at a time and can be stopped and resumed.
+* New: optional "Score Automatically" setting fills N/A scores on the Posts/Pages list screen you open. It never edits content.
+* New: finds featured and embedded images without alt text. Optional, separately switched fixes (off by default) for alt text and for empty meta descriptions, with a preview before saving and Undo for each post.
+* Fix: admin screens now work with plain (non-pretty) permalinks for requests that use query parameters.
+
+= 1.4.0 =
+* New: Website Statistics module (off by default). Cookie-free page views, unique visitors, views per visitor, visits from search engines, traffic sources, referring websites, entry pages, devices, browsers, operating systems, countries (when your host or CDN provides them) and 404 trends, with Today / 7 / 30 / 90 days / 12 months ranges and comparison with the previous period.
+* Works with page caching, filters bots and crawlers, stores only daily totals, and deletes old data automatically.
+
+= 1.3.2 =
+* Added: privacy-policy.md and a link on the Credits tab.
+* Removed: the Google Search Console statistics feature (tab, module, setup and stored credentials). A built-in visitor statistics module is planned instead.
 
 = 1.2.1 =
 * Fixed: Post sitemaps listed sticky (often old) posts first; entries are now ordered by last modification, newest first.
@@ -108,7 +121,7 @@ Yes. Database tables are indexed and 404 logs are aggregated and automatically p
 * Applied custom Option 1 plugin icon and updated WordPress.org branding assets.
 * Fixed Gutenberg toolbar pill wrapping and React inline style props inside PluginSidebar.
 * Fixed blank-post SEO score starting at 0/100 and ensured Robots "Index" checkbox defaults to checked on new posts.
-* Added beginner step-by-step guides, API key setup links, Copy Redirect URI button, and Test AI Key check in Content AI & GSC (BYOK).
+* Added beginner step-by-step guides, API key setup links, Copy Redirect URI button, and Test AI Key check in Content AI (BYOK).
 
 = 1.0.0 =
 * Initial release of VSA Smart SEO Suite core framework, modular settings dashboard, database schema, and role manager.

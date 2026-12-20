@@ -13,7 +13,6 @@ use VSA\SmartSeoSuite\Database\RedirectRepository;
 use VSA\SmartSeoSuite\Modules\ContentAi\ContentAiModule;
 use VSA\SmartSeoSuite\Modules\Importer\ImporterModule;
 use VSA\SmartSeoSuite\Modules\InstantIndexing\InstantIndexingModule;
-use VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule;
 use VSA\SmartSeoSuite\Modules\Sitemap\SitemapModule;
 
 defined( 'ABSPATH' ) || exit;
@@ -223,33 +222,15 @@ final class RestApi {
 
 		register_rest_route(
 			self::NAMESPACE,
-			'/gsc/auth-url',
+			'/stats/report',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
-				'callback'            => array( __CLASS__, 'gsc_auth_url' ),
-				'permission_callback' => array( __CLASS__, 'can_view_analytics' ),
+				'callback'            => array( __CLASS__, 'stats_report' ),
+				'permission_callback' => array( __CLASS__, 'can_view_stats' ),
 			)
 		);
 
-		register_rest_route(
-			self::NAMESPACE,
-			'/gsc/report',
-			array(
-				'methods'             => \WP_REST_Server::READABLE,
-				'callback'            => array( __CLASS__, 'gsc_report' ),
-				'permission_callback' => array( __CLASS__, 'can_view_analytics' ),
-			)
-		);
-
-		register_rest_route(
-			self::NAMESPACE,
-			'/gsc/disconnect',
-			array(
-				'methods'             => \WP_REST_Server::CREATABLE,
-				'callback'            => array( __CLASS__, 'gsc_disconnect' ),
-				'permission_callback' => array( __CLASS__, 'can_view_analytics' ),
-			)
-		);
+		\VSA\SmartSeoSuite\Modules\AutoAudit\AuditRest::register();
 	}
 
 	/**
@@ -259,15 +240,6 @@ final class RestApi {
 	 */
 	public static function can_use_ai() {
 		return current_user_can( 'edit_posts' ) && ( current_user_can( 'vsa_seo_use_ai' ) || current_user_can( 'manage_options' ) );
-	}
-
-	/**
-	 * Permission callback for Search Console endpoints.
-	 *
-	 * @return bool
-	 */
-	public static function can_view_analytics() {
-		return current_user_can( 'vsa_seo_view_analytics' ) || current_user_can( 'manage_options' );
 	}
 
 	/**
@@ -297,8 +269,6 @@ final class RestApi {
 		$integrations = Settings::get_integrations();
 		$integrations['gemini_api_key']    = Settings::mask_secret( $integrations['gemini_api_key'] );
 		$integrations['openai_api_key']    = Settings::mask_secret( $integrations['openai_api_key'] );
-		$integrations['gsc_client_secret'] = Settings::mask_secret( $integrations['gsc_client_secret'] );
-		unset( $integrations['gsc_access_token'], $integrations['gsc_refresh_token'] );
 
 		return rest_ensure_response(
 			array(
@@ -306,6 +276,8 @@ final class RestApi {
 				'general'      => Settings::get_general(),
 				'titles'       => Settings::get_titles(),
 				'related'      => Settings::get_related(),
+				'stats'        => Settings::get_stats(),
+				'audit'        => Settings::get_audit(),
 				'integrations' => $integrations,
 			)
 		);
@@ -345,12 +317,16 @@ final class RestApi {
 			case 'related':
 				$saved = Settings::update_related( $data );
 				break;
+			case 'stats':
+				$saved = Settings::update_stats( $data );
+				break;
+			case 'audit':
+				$saved = Settings::update_audit( $data );
+				break;
 			case 'integrations':
 				$saved = Settings::update_integrations( $data );
 				$saved['gemini_api_key']    = Settings::mask_secret( $saved['gemini_api_key'] );
 				$saved['openai_api_key']    = Settings::mask_secret( $saved['openai_api_key'] );
-				$saved['gsc_client_secret'] = Settings::mask_secret( $saved['gsc_client_secret'] );
-				unset( $saved['gsc_access_token'], $saved['gsc_refresh_token'] );
 				break;
 			default:
 				return new \WP_Error(
@@ -772,44 +748,24 @@ final class RestApi {
 		);
 	}
 
+
 	/**
-	 * Returns Google Search Console OAuth authorization URL.
+	 * Who may read the statistics.
 	 *
-	 * @return \WP_REST_Response|\WP_Error
+	 * @return bool
 	 */
-	public static function gsc_auth_url() {
-		$url = SearchConsoleModule::get_auth_url();
-		if ( is_wp_error( $url ) ) {
-			return $url;
-		}
-		return rest_ensure_response( array( 'url' => $url ) );
+	public static function can_view_stats() {
+		return current_user_can( 'vsa_seo_view_analytics' ) || current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' );
 	}
 
 	/**
-	 * Returns Search Console report metrics and top queries.
+	 * Website statistics for the last N days.
 	 *
-	 * @return \WP_REST_Response|\WP_Error
-	 */
-	public static function gsc_report() {
-		$report = SearchConsoleModule::fetch_report();
-		if ( is_wp_error( $report ) ) {
-			return $report;
-		}
-		return rest_ensure_response( $report );
-	}
-
-	/**
-	 * Disconnects Google Search Console OAuth tokens.
-	 *
+	 * @param \WP_REST_Request $request Request.
 	 * @return \WP_REST_Response
 	 */
-	public static function gsc_disconnect() {
-		SearchConsoleModule::disconnect();
-		return rest_ensure_response(
-			array(
-				'success' => true,
-				'message' => __( 'Google Search Console disconnected.', 'vsa-smart-seo-suite' ),
-			)
-		);
+	public static function stats_report( \WP_REST_Request $request ) {
+		$days = absint( $request->get_param( 'days' ) );
+		return rest_ensure_response( \VSA\SmartSeoSuite\Database\StatsRepository::report( $days ? $days : 30 ) );
 	}
 }

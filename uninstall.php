@@ -36,7 +36,6 @@ foreach ( wp_roles()->role_names as $vsa_seo_role_slug => $vsa_seo_role_name ) {
 // Remove cached transients.
 delete_transient( 'vsa_seo_active_pattern_redirects' );
 delete_transient( 'vsa_seo_active_exact_redirects' );
-delete_transient( 'vsa_seo_gsc_report' );
 
 // Delete plugin options.
 $vsa_seo_options = array(
@@ -44,6 +43,9 @@ $vsa_seo_options = array(
 	'vsa_seo_general',
 	'vsa_seo_titles',
 	'vsa_seo_related',
+	'vsa_seo_stats_settings',
+	'vsa_seo_audit_settings',
+	'vsa_seo_stats_salt',
 	'vsa_seo_related_cache_ver',
 	'vsa_seo_integrations',
 	'vsa_seo_indexnow_log',
@@ -66,6 +68,8 @@ foreach ( $vsa_seo_options as $vsa_seo_option ) {
 $vsa_seo_tables = array(
 	$wpdb->prefix . 'vsa_seo_redirects',
 	$wpdb->prefix . 'vsa_seo_404_logs',
+	$wpdb->prefix . 'vsa_seo_stats',
+	$wpdb->prefix . 'vsa_seo_stats_seen',
 	$wpdb->prefix . 'vsa_seo_links',
 );
 
@@ -85,6 +89,9 @@ $vsa_seo_meta_keys = array(
 	'_vsa_seo_schema',
 	'_vsa_seo_social',
 	'_vsa_seo_score',
+	'_vsa_seo_audit_missing_alt',
+	'_vsa_seo_audit_time',
+	'_vsa_seo_audit_undo',
 	'_vsa_seo_advanced_robots',
 	'_vsa_seo_breadcrumb_title',
 	'_vsa_seo_insights_score',

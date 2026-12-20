@@ -20,6 +20,11 @@
 		general: Object.assign({}, cfg.general || {}),
 		titles: Object.assign({}, cfg.titles || {}),
 		related: Object.assign({}, cfg.related || {}),
+		stats: Object.assign({}, cfg.stats || {}),
+		statsReport: { loaded: false, loading: false, data: null, error: '' },
+		statsDays: 30,
+		audit: Object.assign({}, cfg.audit || {}),
+		auditUi: { summary: null, loading: false, running: false, stop: false, done: 0, mode: 'unscored', log: [], issues: null, issuesPage: 1, preview: null, busy: false, error: '' },
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
@@ -33,7 +38,6 @@
 		wizardStep: 1,
 		importDetect: null,
 		importStatus: { running: false, progress: 0, message: '' },
-		gscReport: { loaded: false, loading: false, data: null, error: '' },
 		isSaving: false,
 		lastFocusedInput: null
 	};
@@ -43,6 +47,8 @@
 		general: JSON.stringify(state.general),
 		titles: JSON.stringify(state.titles),
 		related: JSON.stringify(state.related),
+		stats: JSON.stringify(state.stats),
+		audit: JSON.stringify(state.audit),
 		integrations: JSON.stringify(state.integrations),
 		roles: JSON.stringify(state.roles)
 	};
@@ -109,8 +115,13 @@
 		});
 	}
 
+	function restUrl(endpoint) {
+		// Works with pretty permalinks (/wp-json/...) and plain ones (?rest_route=...).
+		return cfg.restUrl.indexOf('?') !== -1 ? cfg.restUrl + endpoint.replace('?', '&') : cfg.restUrl + endpoint;
+	}
+
 	async function apiGet(endpoint) {
-		const res = await fetch(cfg.restUrl + endpoint, {
+		const res = await fetch(restUrl(endpoint), {
 			headers: { 'X-WP-Nonce': cfg.nonce }
 		});
 		const json = await res.json();
@@ -121,7 +132,7 @@
 	}
 
 	async function apiDelete(endpoint) {
-		const res = await fetch(cfg.restUrl + endpoint, {
+		const res = await fetch(restUrl(endpoint), {
 			method: 'DELETE',
 			headers: { 'X-WP-Nonce': cfg.nonce }
 		});
@@ -133,7 +144,7 @@
 	}
 
 	async function apiPost(endpoint, payload) {
-		const res = await fetch(cfg.restUrl + endpoint, {
+		const res = await fetch(restUrl(endpoint), {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
@@ -580,6 +591,507 @@
 		]);
 	}
 
+	function svgEl(tag, attrs, children) {
+		const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+		Object.keys(attrs || {}).forEach(function (k) {
+			if (attrs[k] !== null && attrs[k] !== undefined) {
+				node.setAttribute(k, String(attrs[k]));
+			}
+		});
+		(children || []).forEach(function (c) { if (c) { node.appendChild(c); } });
+		return node;
+	}
+
+	function fmtNum(n) {
+		return Number(n || 0).toLocaleString();
+	}
+
+	function decodePath(p) {
+		try { return decodeURIComponent(p); } catch (e) { return p; }
+	}
+
+	async function loadStatsReport() {
+		if (state.statsReport.loading) { return; }
+		state.statsReport.loading = true;
+		render();
+		try {
+			const res = await apiGet('stats/report?days=' + state.statsDays);
+			state.statsReport = { loaded: true, loading: false, data: res, error: '' };
+		} catch (err) {
+			state.statsReport = { loaded: true, loading: false, data: null, error: err.message || cfg.i18n.error };
+		}
+		render();
+	}
+
+	function statsLineChart(daily, series) {
+		const w = 900;
+		const hgt = 230;
+		const padL = 48;
+		const padR = 16;
+		const padT = 16;
+		const padB = 30;
+		if (!Array.isArray(daily) || daily.length < 2) {
+			return h('p', { className: 'vsa-seo-help' }, 'Choose a range of 7 days or more to see the trend.');
+		}
+		let maxV = 1;
+		series.forEach(function (sr) { daily.forEach(function (d) { maxV = Math.max(maxV, Number(d[sr.key] || 0)); }); });
+		// Round the top of the axis up so the 4 grid steps are whole numbers.
+		maxV = Math.max(4, Math.ceil(maxV / 4) * 4);
+		const stepX = (w - padL - padR) / (daily.length - 1);
+		const xOf = function (i) { return Math.round(padL + i * stepX); };
+		const yOf = function (v) { return Math.round(hgt - padB - (v / maxV) * (hgt - padT - padB)); };
+		const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + hgt, role: 'img', 'aria-label': 'Daily trend', style: 'width:100%;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' });
+		[0, 0.25, 0.5, 0.75, 1].forEach(function (f) {
+			const y = yOf(maxV * f);
+			svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: w - padR, y2: y, stroke: '#eef2f7', 'stroke-width': 1 }));
+			const t = svgEl('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#64748b' });
+			t.textContent = fmtNum(Math.round(maxV * f));
+			svg.appendChild(t);
+		});
+		const ticks = daily.length <= 8 ? daily.map(function (d, i) { return i; }) : [0, Math.round((daily.length - 1) / 3), Math.round(2 * (daily.length - 1) / 3), daily.length - 1];
+		ticks.forEach(function (i) {
+			const t = svgEl('text', { x: xOf(i), y: hgt - 9, 'text-anchor': i === 0 ? 'start' : (i === daily.length - 1 ? 'end' : 'middle'), 'font-size': 11, fill: '#64748b' });
+			t.textContent = daily[i].date;
+			svg.appendChild(t);
+		});
+		series.forEach(function (sr, si) {
+			const pts = daily.map(function (d, i) { return xOf(i) + ',' + yOf(Number(d[sr.key] || 0)); }).join(' ');
+			if (si === 0) {
+				svg.appendChild(svgEl('polygon', { fill: sr.color, 'fill-opacity': 0.08, points: xOf(0) + ',' + yOf(0) + ' ' + pts + ' ' + xOf(daily.length - 1) + ',' + yOf(0) }));
+			}
+			svg.appendChild(svgEl('polyline', { fill: 'none', stroke: sr.color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', points: pts }));
+			daily.forEach(function (d, i) {
+				const dot = svgEl('circle', { cx: xOf(i), cy: yOf(Number(d[sr.key] || 0)), r: daily.length > 60 ? 1.5 : 3, fill: sr.color });
+				const tip = svgEl('title');
+				tip.textContent = d.date + ' - ' + sr.label + ': ' + fmtNum(d[sr.key]);
+				dot.appendChild(tip);
+				svg.appendChild(dot);
+			});
+		});
+		return h('div', null, [
+			h('div', { style: 'display:flex;gap:16px;margin-bottom:8px;flex-wrap:wrap;' }, series.map(function (sr) {
+				return h('span', { style: 'display:inline-flex;align-items:center;gap:6px;font-size:13px;' }, [
+					h('span', { style: 'width:14px;height:3px;border-radius:2px;background:' + sr.color + ';display:inline-block;' }),
+					sr.label
+				]);
+			})),
+			svg
+		]);
+	}
+
+	function statsCard(label, value, prev, color, help) {
+		let delta = null;
+		if (typeof prev === 'number' && prev > 0) {
+			const pct = ((value - prev) / prev) * 100;
+			delta = h('span', { style: 'font-size:12px;font-weight:600;margin-left:8px;color:' + (Math.abs(pct) < 0.05 ? '#64748b' : (pct > 0 ? '#15803d' : '#b91c1c')) }, (pct > 0 ? '\u25B2 ' : (pct < 0 ? '\u25BC ' : '')) + Math.abs(pct).toFixed(1) + '%');
+		}
+		return h('div', { className: 'vsa-seo-section-card' }, [
+			h('div', { className: 'vsa-seo-help' }, label),
+			h('div', null, [h('strong', { style: 'font-size:26px;color:' + color + ';' }, fmtNum(value)), delta]),
+			h('div', { className: 'vsa-seo-help' }, help || (typeof prev === 'number' ? 'Previous period: ' + fmtNum(prev) : ''))
+		]);
+	}
+
+	function statsBars(title, rows, labelFn, empty) {
+		const max = rows.reduce(function (m, r) { return Math.max(m, r.hits); }, 1);
+		const total = rows.reduce(function (t, r) { return t + r.hits; }, 0) || 1;
+		return h('div', { className: 'vsa-seo-section-card vsa-seo-stats-block' }, [
+			h('h3', null, title),
+			rows.length ? h('div', { className: 'vsa-seo-stats-bars' }, rows.map(function (r) {
+				return h('div', { className: 'vsa-seo-stats-bar' }, [
+					h('div', { className: 'vsa-seo-stats-bar-fill', style: 'width:' + Math.max(2, Math.round((r.hits / max) * 100)) + '%' }),
+					h('span', { className: 'vsa-seo-stats-bar-label' }, labelFn ? labelFn(r) : r.item),
+					h('span', { className: 'vsa-seo-stats-bar-value' }, fmtNum(r.hits) + ' \u00B7 ' + Math.round((r.hits / total) * 100) + '%')
+				]);
+			})) : h('p', { className: 'vsa-seo-help' }, empty || 'No data for this period yet.')
+		]);
+	}
+
+	function renderStatisticsTab() {
+		const enabled = Boolean(state.modules.statistics);
+		if (enabled && !state.statsReport.loaded && !state.statsReport.loading) {
+			loadStatsReport();
+		}
+		const rep = state.statsReport.data;
+		let regionNames = null;
+		try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { regionNames = null; }
+		const site = window.location.origin;
+
+		const ranges = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months']];
+
+		const settingsCard = h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
+			h('h3', null, 'Statistics Settings'),
+			h('div', { className: 'vsa-seo-field' }, [
+				h('label', null, 'Module'),
+				h('div', null, [
+					h('label', { style: 'font-weight:400;display:flex;align-items:center;gap:8px;' }, [
+						h('input', {
+							type: 'checkbox', checked: enabled,
+							onChange: function (e) {
+								state.modules.statistics = e.target.checked;
+								state.statsReport.loaded = false;
+								saveSection('modules');
+							}
+						}),
+						enabled ? 'Counting visits is ON' : 'Counting visits is OFF (tick to switch on)'
+					])
+				])
+			]),
+			checkboxField('stats', 'exclude_logged_in', 'Ignore Logged-in Users', 'Do not count your own visits or those of other logged-in users (recommended).'),
+			checkboxField('stats', 'respect_dnt', 'Respect "Do Not Track"', 'Skip visitors whose browser sends a Do Not Track signal.'),
+			textField('stats', 'retention_days', 'Keep Statistics For (days)', 'Older daily totals are deleted automatically. 30 to 1825 days; default 400.', 'number'),
+			buildActionBar('stats', function () { saveSection('stats'); })
+		]);
+
+		const header = h('div', { className: 'vsa-seo-panel-header' }, [
+			h('div', null, [
+				h('h2', null, 'Website Statistics'),
+				h('p', { className: 'vsa-seo-panel-desc' }, 'Cookie-free visitor statistics counted on your own server. No personal data is stored, and it works with page caching. Bots and crawlers are filtered out.')
+			]),
+			enabled ? h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' }, ranges.map(function (r) {
+				return h('button', {
+					type: 'button',
+					className: 'button ' + (state.statsDays === r[0] ? 'button-primary' : 'button-secondary'),
+					onClick: function () { state.statsDays = r[0]; state.statsReport.loaded = false; loadStatsReport(); }
+				}, r[1]);
+			}).concat([h('button', { type: 'button', className: 'button button-secondary', onClick: function () { state.statsReport.loaded = false; loadStatsReport(); } }, 'Refresh')])) : null
+		]);
+
+		if (!enabled) {
+			return h('section', { className: 'vsa-seo-panel' }, [
+				header,
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Start counting your visitors'),
+					h('p', null, 'Switch on Website Statistics to see page views, unique visitors, your most-read pages, where visitors come from (Google, Bing, social media, other websites), their devices and browsers, and broken links (404) over time.'),
+					h('p', { className: 'vsa-seo-help' }, 'Privacy: no cookies, no IP addresses stored, nothing sent to other companies. Statistics start from the moment you switch it on.'),
+					h('button', {
+						type: 'button', className: 'button button-primary',
+						onClick: function () { state.modules.statistics = true; state.statsReport.loaded = false; saveSection('modules'); }
+					}, 'Switch on Website Statistics')
+				]),
+				settingsCard
+			]);
+		}
+
+		const body = [];
+		if (state.statsReport.loading && !rep) {
+			body.push(h('p', null, 'Loading statistics...'));
+		}
+		if (state.statsReport.error) {
+			body.push(h('div', { className: 'notice notice-warning inline' }, [h('p', null, state.statsReport.error)]));
+		}
+		if (rep && rep.summary) {
+			const s = rep.summary;
+			const pv = rep.previous || {};
+			body.push(h('p', { className: 'vsa-seo-help', style: 'margin:0 0 12px;' }, 'Period: ' + rep.range.start + ' to ' + rep.range.end + ' (compared with the previous ' + rep.days + ' days). Today so far: ' + fmtNum(rep.today.views) + ' views, ' + fmtNum(rep.today.visitors) + ' visitors.'));
+			body.push(h('div', { className: 'vsa-seo-stats-cards' }, [
+				statsCard('Page Views', s.views, pv.views, '#1d4ed8'),
+				statsCard('Unique Visitors', s.visitors, pv.visitors, '#0f766e'),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('div', { className: 'vsa-seo-help' }, 'Views per Visitor'),
+					h('div', null, [h('strong', { style: 'font-size:26px;color:#7c3aed;' }, s.visitors ? (s.views / s.visitors).toFixed(2) : '0')]),
+					h('div', { className: 'vsa-seo-help' }, pv.visitors ? 'Previous period: ' + (pv.views / pv.visitors).toFixed(2) : '')
+				]),
+				statsCard('Visits from Search Engines', s.search, pv.search, '#b45309'),
+				statsCard('404 Errors Seen', s.notfound, pv.notfound, '#b91c1c')
+			]));
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Views and Visitors per Day'),
+				statsLineChart(rep.daily || [], [
+					{ key: 'views', label: 'Page views', color: '#1d4ed8' },
+					{ key: 'visitors', label: 'Unique visitors', color: '#0f766e' },
+					{ key: 'search', label: 'From search engines', color: '#b45309' }
+				])
+			]));
+
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Top Pages'),
+				(rep.pages || []).length ? h('div', { className: 'vsa-seo-table-wrap' }, [
+					h('table', { className: 'vsa-seo-table' }, [
+						h('thead', null, [h('tr', null, [h('th', null, 'Page'), h('th', { style: 'width:120px;' }, 'Views'), h('th', { style: 'width:90px;' }, 'Share')])]),
+						h('tbody', null, rep.pages.map(function (p) {
+							const share = s.views ? Math.round((p.hits / s.views) * 1000) / 10 : 0;
+							return h('tr', null, [
+								h('td', null, [
+									h('a', { href: site + p.item, target: '_blank', rel: 'noopener noreferrer' }, p.title || decodePath(p.item)),
+									p.title ? h('div', { className: 'vsa-seo-help' }, decodePath(p.item)) : null
+								]),
+								h('td', null, fmtNum(p.hits)),
+								h('td', null, share + '%')
+							]);
+						}))
+					])
+				]) : h('p', { className: 'vsa-seo-help' }, 'No page views yet in this period. Visits are counted from the moment the module is switched on.')
+			]));
+
+			body.push(h('div', { className: 'vsa-seo-stats-grid' }, [
+				statsBars('Traffic Sources', rep.channels || []),
+				statsBars('Search Engines', rep.engines || [], null, 'No visits from search engines in this period yet.'),
+				statsBars('Referring Websites', rep.referrers || [], null, 'No visits from other websites in this period yet.'),
+				statsBars('Entry Pages', rep.landing || [], function (r) { return decodePath(r.item); }),
+				statsBars('Devices', rep.devices || []),
+				statsBars('Browsers', rep.browsers || []),
+				statsBars('Operating Systems', rep.os || []),
+				statsBars('Countries', rep.countries || [], function (r) {
+					try { return regionNames ? (regionNames.of(r.item) || r.item) : r.item; } catch (e) { return r.item; }
+				}, 'Country data appears when your host or CDN (for example Cloudflare) passes the visitor country to WordPress.')
+			]));
+
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin:18px 0;' }, [
+				h('h3', null, '404 Errors per Day'),
+				statsLineChart(rep.daily || [], [{ key: 'notfound', label: '404 pages seen by visitors', color: '#b91c1c' }]),
+				(rep.notfound || []).length ? h('div', { style: 'margin-top:14px;' }, [
+					statsBars('Most Requested Missing Pages', rep.notfound, function (r) { return decodePath(r.item); }),
+					h('p', { className: 'vsa-seo-help' }, 'Fix these in the 404 Monitor or Redirections tab.')
+				]) : null
+			]));
+		}
+
+		return h('section', { className: 'vsa-seo-panel' }, [header].concat(body).concat([settingsCard]));
+	}
+
+
+	async function loadAuditData() {
+		const ui = state.auditUi;
+		if (ui.loading) { return; }
+		ui.loading = true;
+		render();
+		try {
+			ui.summary = await apiGet('audit/summary');
+			ui.issues = await apiGet('audit/issues?page=' + ui.issuesPage);
+			ui.error = '';
+		} catch (err) {
+			ui.error = err.message || cfg.i18n.error;
+		}
+		ui.loading = false;
+		ui.loaded = true;
+		render();
+	}
+
+	async function startAudit(mode) {
+		const ui = state.auditUi;
+		if (ui.running) { return; }
+		ui.running = true;
+		ui.stop = false;
+		ui.done = 0;
+		ui.mode = mode;
+		ui.log = [];
+		ui.error = '';
+		render();
+		try {
+			await window.VsaSeoAudit.run({ restUrl: cfg.restUrl, nonce: cfg.nonce }, {
+				mode: mode,
+				shouldStop: function () { return ui.stop; },
+				onItem: function (item, saved) {
+					ui.done++;
+					ui.log.unshift({ title: item.title || '(no title)', score: saved ? saved.score : 0, missing: saved ? saved.missingAlt : 0 });
+					ui.log = ui.log.slice(0, 8);
+					if (ui.done % 5 === 0) { render(); }
+				}
+			});
+		} catch (err) {
+			ui.error = err.message || cfg.i18n.error;
+		}
+		ui.running = false;
+		ui.loaded = false;
+		ui.loading = false;
+		await loadAuditData();
+		showNotice('Audit finished: ' + ui.done + ' item(s) checked.', false);
+	}
+
+	async function auditFix(ids, dryRun) {
+		const ui = state.auditUi;
+		if (ui.busy || !ids.length) { return; }
+		ui.busy = true;
+		render();
+		try {
+			const res = await apiPost('audit/fix', { ids: ids, dry_run: dryRun });
+			if (dryRun) {
+				ui.preview = res.results || [];
+			} else {
+				ui.preview = null;
+				const n = (res.results || []).reduce(function (t, r) { return t + (r.alt ? r.alt.length : 0) + (r.description ? 1 : 0); }, 0);
+				showNotice(n + ' change(s) applied. You can undo each post from the list.', false);
+				ui.loading = false;
+				await loadAuditData();
+			}
+		} catch (err) {
+			showNotice(err.message || cfg.i18n.error, true);
+		}
+		ui.busy = false;
+		render();
+	}
+
+	async function auditUndo(id) {
+		const ui = state.auditUi;
+		if (ui.busy) { return; }
+		ui.busy = true;
+		render();
+		try {
+			await apiPost('audit/undo', { id: id });
+			showNotice('Changes undone for that post.', false);
+			ui.loading = false;
+			await loadAuditData();
+		} catch (err) {
+			showNotice(err.message || cfg.i18n.error, true);
+		}
+		ui.busy = false;
+		render();
+	}
+
+	function renderAuditTab() {
+		const ui = state.auditUi;
+		const enabled = Boolean(state.modules.auto_audit);
+		const a = state.audit;
+		if (enabled && !ui.loaded && !ui.loading && !ui.running) {
+			loadAuditData();
+		}
+		const header = h('div', { className: 'vsa-seo-panel-header' }, [
+			h('div', null, [
+				h('h2', null, 'Auto SEO Audit'),
+				h('p', { className: 'vsa-seo-panel-desc' }, 'Scores every post and page with the same checks as the editor, and finds images without alt text. Scoring only reads your content. Nothing is edited unless you allow it below.')
+			])
+		]);
+
+		const typeBoxes = (cfg.postTypes || []).map(function (pt) {
+			return h('label', { style: 'font-weight:400;display:inline-flex;align-items:center;gap:6px;margin-right:14px;' }, [
+				h('input', {
+					type: 'checkbox', checked: (a.post_types || []).indexOf(pt) !== -1,
+					onChange: function (e) {
+						const set = (a.post_types || []).filter(function (x) { return x !== pt; });
+						if (e.target.checked) { set.push(pt); }
+						a.post_types = set;
+						updateSaveButtonState('audit');
+					}
+				}),
+				pt
+			]);
+		});
+
+		const settingsCard = h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
+			h('h3', null, 'Audit Settings'),
+			h('div', { className: 'vsa-seo-field' }, [
+				h('label', null, 'Module'),
+				h('div', null, [
+					h('label', { style: 'font-weight:400;display:flex;align-items:center;gap:8px;' }, [
+						h('input', {
+							type: 'checkbox', checked: enabled,
+							onChange: function (e) {
+								state.modules.auto_audit = e.target.checked;
+								ui.loaded = false;
+								saveSection('modules');
+							}
+						}),
+						enabled ? 'Auto SEO Audit is ON' : 'Auto SEO Audit is OFF (tick to switch on)'
+					])
+				])
+			]),
+			h('div', { className: 'vsa-seo-field' }, [h('label', null, 'Check These Content Types'), h('div', null, typeBoxes)]),
+			checkboxField('audit', 'include_drafts', 'Include Drafts', 'Also audit drafts, pending and scheduled items, not only published ones.'),
+			checkboxField('audit', 'auto_run', 'Score Automatically', 'When you open the Posts or Pages list, any "N/A" score shown on that screen is calculated in the background. No edits are made.'),
+			checkboxField('audit', 'allow_alt_fix', 'Allow Alt Text Fixes', 'OFF by default. When ticked, you can add missing alt text to featured and embedded images. Each change is previewed first and can be undone.'),
+			checkboxField('audit', 'allow_desc_fix', 'Allow Meta Description Fixes', 'OFF by default. When ticked, you can fill an EMPTY meta description from the excerpt or opening text. Existing descriptions are never changed.'),
+			buildActionBar('audit', function () { saveSection('audit'); })
+		]);
+
+		if (!enabled) {
+			return h('section', { className: 'vsa-seo-panel' }, [
+				header,
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Check all your posts and pages at once'),
+					h('p', null, 'Switch on the audit to fill in the "N/A" scores in your Posts list and to list images that are missing alt text. Fixing anything is a separate, optional step that you control.'),
+					h('button', { type: 'button', className: 'button button-primary', onClick: function () { state.modules.auto_audit = true; ui.loaded = false; saveSection('modules'); } }, 'Switch on Auto SEO Audit')
+				]),
+				settingsCard
+			]);
+		}
+
+		const sm = ui.summary;
+		const body = [];
+		if (ui.error) {
+			body.push(h('div', { className: 'notice notice-warning inline' }, [h('p', null, ui.error)]));
+		}
+		if (sm) {
+			body.push(h('div', { className: 'vsa-seo-stats-cards' }, [
+				statsCard('Posts and Pages', sm.total, null, '#1d4ed8', 'Included in the audit'),
+				statsCard('With a Score', sm.scored, null, '#15803d', 'Already scored'),
+				statsCard('Showing N/A', sm.unscored, null, '#b45309', 'Not scored yet'),
+				statsCard('With Missing Alt Text', sm.alt_posts, null, '#b91c1c', 'Found by the last audit')
+			]));
+		}
+
+		const pct = sm && sm.total ? Math.min(100, Math.round((ui.done / (ui.mode === 'all' ? sm.total : Math.max(1, sm.unscored + ui.done))) * 100)) : 0;
+		body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+			h('h3', null, 'Run the Audit'),
+			h('p', { className: 'vsa-seo-help' }, 'Keep this page open while it runs. Posts are checked a few at a time, so your site stays fast. You can stop at any time and continue later.'),
+			h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;' }, [
+				h('button', { type: 'button', className: 'button button-primary', disabled: ui.running, onClick: function () { startAudit('unscored'); } }, 'Audit posts showing N/A' + (sm ? ' (' + sm.unscored + ')' : '')),
+				h('button', { type: 'button', className: 'button button-secondary', disabled: ui.running, onClick: function () { startAudit('all'); } }, 'Re-score everything'),
+				ui.running ? h('button', { type: 'button', className: 'button', onClick: function () { ui.stop = true; render(); } }, ui.stop ? 'Stopping...' : 'Stop') : null
+			]),
+			ui.running ? h('div', null, [
+				h('div', { className: 'vsa-seo-audit-bar' }, [h('div', { className: 'vsa-seo-audit-bar-fill', style: 'width:' + pct + '%' })]),
+				h('p', { className: 'vsa-seo-help' }, ui.done + ' checked so far...')
+			]) : null,
+			ui.log.length ? h('ul', { className: 'vsa-seo-audit-log' }, ui.log.map(function (l) {
+				return h('li', null, l.title + ' \u2014 ' + (l.score ? l.score + ' / 100' : 'no score (empty)') + (l.missing ? ' \u00B7 ' + l.missing + ' image(s) without alt text' : ''));
+			})) : null,
+			h('p', { className: 'vsa-seo-help' }, 'Posts with no focus keyword score low because that check fails. Use Import & Export to bring over keywords from your previous SEO plugin, or set one in the editor.')
+		]));
+
+		const canFix = Boolean(state.audit.allow_alt_fix || state.audit.allow_desc_fix);
+		const iss = ui.issues;
+		if (iss) {
+			const ids = iss.items.map(function (r) { return r.id; });
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Images Without Alt Text'),
+				iss.items.length ? null : h('p', { className: 'vsa-seo-help' }, 'No problems found yet. Run the audit to check your images.'),
+				iss.items.length ? h('div', { className: 'vsa-seo-table-wrap' }, [
+					h('table', { className: 'vsa-seo-table' }, [
+						h('thead', null, [h('tr', null, [h('th', null, 'Post / Page'), h('th', { style: 'width:150px;' }, 'Missing'), h('th', { style: 'width:220px;' }, 'Action')])]),
+						h('tbody', null, iss.items.map(function (r) {
+							return h('tr', null, [
+								h('td', null, [h('a', { href: r.editLink, target: '_blank', rel: 'noopener noreferrer' }, r.title || '(no title)'), h('div', { className: 'vsa-seo-help' }, r.type + ' \u00B7 ' + r.status)]),
+								h('td', null, (r.missing ? r.missing + ' in content' : '') + (r.missing && r.featuredMissing ? ', ' : '') + (r.featuredMissing ? 'featured image' : '')),
+								h('td', null, [
+									h('button', { type: 'button', className: 'button button-small', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], true); } }, 'Preview'),
+									' ',
+									h('button', { type: 'button', className: 'button button-small button-primary', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], false); } }, 'Fix'),
+									r.canUndo ? h('button', { type: 'button', className: 'button button-small', style: 'margin-left:4px;', disabled: ui.busy, onClick: function () { auditUndo(r.id); } }, 'Undo') : null
+								])
+							]);
+						}))
+					])
+				]) : null,
+				iss.items.length ? h('div', { style: 'margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [
+					h('button', { type: 'button', className: 'button button-secondary', disabled: ui.busy || !canFix, onClick: function () { auditFix(ids, true); } }, 'Preview all on this page'),
+					h('button', { type: 'button', className: 'button button-primary', disabled: ui.busy || !canFix, onClick: function () { auditFix(ids, false); } }, 'Fix all on this page'),
+					iss.pages > 1 ? h('span', { className: 'vsa-seo-help' }, 'Page ' + iss.page + ' of ' + iss.pages) : null,
+					iss.page > 1 ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page - 1; ui.loaded = false; loadAuditData(); } }, 'Previous') : null,
+					iss.page < iss.pages ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page + 1; ui.loaded = false; loadAuditData(); } }, 'Next') : null
+				]) : null,
+				!state.audit.allow_alt_fix && iss.items.length ? h('p', { className: 'vsa-seo-help' }, 'To fix alt text, tick "Allow Alt Text Fixes" below and save. Until then this list is read-only.') : null
+			]));
+		}
+
+		if (ui.preview) {
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Preview of Changes (nothing saved yet)'),
+				ui.preview.length ? h('div', null, ui.preview.map(function (r) {
+					const lines = (r.alt || []).map(function (c) { return (c.where === 'featured' ? 'Featured image' : 'Image in content') + ': alt = "' + c.alt + '"'; });
+					if (r.description) { lines.push('Meta description: "' + r.description + '"'); }
+					return h('div', { style: 'margin-bottom:10px;' }, [h('strong', null, r.title || '(no title)'), lines.length ? h('ul', { className: 'vsa-seo-audit-log' }, lines.map(function (l) { return h('li', null, l); })) : h('p', { className: 'vsa-seo-help' }, 'Nothing to change.')]);
+				})) : h('p', { className: 'vsa-seo-help' }, 'Nothing to change.'),
+				h('div', { style: 'display:flex;gap:8px;' }, [
+					h('button', { type: 'button', className: 'button button-primary', disabled: ui.busy, onClick: function () { auditFix(ui.preview.map(function (r) { return r.id; }), false); } }, 'Apply these changes'),
+					h('button', { type: 'button', className: 'button', onClick: function () { ui.preview = null; render(); } }, 'Cancel')
+				])
+			]));
+		}
+
+		return h('section', { className: 'vsa-seo-panel' }, [header].concat(body).concat([settingsCard]));
+	}
+
 	function renderRelatedTab() {
 		const r = state.related;
 		const enabled = Boolean(state.modules.related_posts);
@@ -810,24 +1322,6 @@
 				])
 			])
 		]);
-	}
-
-	function svgEl(tag, attrs, children) {
-		const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-		if (attrs) {
-			Object.keys(attrs).forEach(function (k) {
-				if (attrs[k] !== null && attrs[k] !== undefined) {
-					node.setAttribute(k, String(attrs[k]));
-				}
-			});
-		}
-		if (Array.isArray(children)) {
-			children.forEach(function (c) {
-				if (c instanceof Node) node.appendChild(c);
-				else if (c !== null && c !== undefined) node.appendChild(document.createTextNode(String(c)));
-			});
-		}
-		return node;
 	}
 
 	let importDetectLoading = false;
@@ -1125,140 +1619,6 @@
 					}, 'Download Settings JSON')
 				])
 			])
-		]);
-	}
-
-	async function loadGscReport() {
-		if (state.gscReport.loading) return;
-		state.gscReport.loading = true;
-		state.gscReport.error = '';
-		render();
-		try {
-			const res = await apiGet('gsc/report');
-			state.gscReport = { loaded: true, loading: false, data: res, error: '' };
-		} catch (err) {
-			state.gscReport = { loaded: true, loading: false, data: null, error: err.message || cfg.i18n.error };
-		}
-		render();
-	}
-
-	function renderGscSvgChart(daily) {
-		const w = 720;
-		const hgt = 180;
-		const pad = 24;
-		if (!Array.isArray(daily) || daily.length < 2) {
-			return h('p', { className: 'vsa-seo-help' }, 'Not enough daily Search Console data yet to plot trend.');
-		}
-		const maxClicks = Math.max(1, Math.max.apply(null, daily.map(function (d) { return Number(d.clicks || 0); })));
-		const stepX = (w - pad * 2) / (daily.length - 1);
-		const pts = daily.map(function (d, idx) {
-			const x = Math.round(pad + idx * stepX);
-			const y = Math.round(hgt - pad - ((Number(d.clicks || 0) / maxClicks) * (hgt - pad * 2)));
-			return x + ',' + y;
-		}).join(' ');
-
-		const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + hgt, style: 'width:100%;max-width:720px;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' }, [
-			svgEl('line', { x1: pad, y1: hgt - pad, x2: w - pad, y2: hgt - pad, stroke: '#cbd5e1', 'stroke-width': 1 }),
-			svgEl('polyline', { fill: 'none', stroke: '#1d4ed8', 'stroke-width': 3, points: pts })
-		]);
-
-		daily.forEach(function (d, idx) {
-			const x = Math.round(pad + idx * stepX);
-			const y = Math.round(hgt - pad - ((Number(d.clicks || 0) / maxClicks) * (hgt - pad * 2)));
-			svg.appendChild(svgEl('circle', { cx: x, cy: y, r: 3.5, fill: '#1d4ed8' }));
-		});
-
-		return svg;
-	}
-
-	function renderAnalyticsTab() {
-		if (!state.gscReport.loaded && !state.gscReport.loading) {
-			loadGscReport();
-		}
-
-		const rep = state.gscReport.data;
-		const connected = rep && rep.connected;
-
-		return h('section', { className: 'vsa-seo-panel' }, [
-			h('div', { className: 'vsa-seo-panel-header' }, [
-				h('div', null, [
-					h('h2', null, 'Google Search Console Analytics (BYO OAuth)'),
-					h('p', { className: 'vsa-seo-panel-desc' }, '28-day Clicks, Impressions, CTR, Average Position, and Top Search Queries rendered locally with zero external chart CDNs.')
-				]),
-				connected ? h('div', { style: 'display:flex;gap:8px;' }, [
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: function () { state.gscReport.loaded = false; loadGscReport(); }
-					}, 'Refresh'),
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: async function () {
-							await apiPost('gsc/disconnect', {});
-							state.gscReport.loaded = false;
-							loadGscReport();
-						}
-					}, 'Disconnect')
-				]) : null
-			]),
-			state.gscReport.loading ? h('p', null, 'Loading Search Console data...') : null,
-			state.gscReport.error ? h('div', { className: 'notice notice-warning inline' }, [h('p', null, state.gscReport.error)]) : null,
-			!state.gscReport.loading && !connected ? h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Connect Your Google Cloud OAuth App'),
-				h('p', null, '1. Configure your Google OAuth Client ID, Client Secret, and Verified Property URL under the "Content AI & GSC (BYOK)" tab.'),
-				h('p', null, [
-					'2. Add this Authorized Redirect URI in Google Cloud Console: ',
-					h('code', null, cfg.gscRedirect || '')
-				]),
-				h('button', {
-					type: 'button',
-					className: 'button button-primary',
-					onClick: async function () {
-						try {
-							const res = await apiGet('gsc/auth-url');
-							if (res && res.url) {
-								window.location.href = res.url;
-							}
-						} catch (err) {
-							showNotice(err.message || cfg.i18n.error, true);
-						}
-					}
-				}, 'Authorize with Google Search Console')
-			]) : null,
-			connected && rep.summary ? h('div', null, [
-				h('div', { className: 'vsa-seo-module-grid', style: 'margin-bottom:18px;' }, [
-					h('div', { className: 'vsa-seo-section-card' }, [h('div', { className: 'vsa-seo-help' }, 'Total Clicks (28d)'), h('strong', { style: 'font-size:24px;color:#1d4ed8;' }, String(rep.summary.clicks))]),
-					h('div', { className: 'vsa-seo-section-card' }, [h('div', { className: 'vsa-seo-help' }, 'Total Impressions (28d)'), h('strong', { style: 'font-size:24px;color:#0f172a;' }, String(rep.summary.impressions))]),
-					h('div', { className: 'vsa-seo-section-card' }, [h('div', { className: 'vsa-seo-help' }, 'Avg CTR / Avg Position'), h('strong', { style: 'font-size:20px;color:#15803d;' }, rep.summary.ctr + '% / #' + rep.summary.position)])
-				]),
-				h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-					h('h3', null, 'Daily Organic Clicks Trend (Local SVG Chart)'),
-					renderGscSvgChart(rep.daily || [])
-				]),
-				h('div', { className: 'vsa-seo-table-wrap' }, [
-					h('table', { className: 'vsa-seo-table' }, [
-						h('thead', null, [
-							h('tr', null, [
-								h('th', null, 'Top Query'),
-								h('th', null, 'Clicks'),
-								h('th', null, 'Impressions'),
-								h('th', null, 'CTR'),
-								h('th', null, 'Avg Position')
-							])
-						]),
-						h('tbody', null, (rep.queries || []).map(function (q) {
-							return h('tr', null, [
-								h('td', null, q.query),
-								h('td', null, String(q.clicks)),
-								h('td', null, String(q.impressions)),
-								h('td', null, q.ctr + '%'),
-								h('td', null, String(q.position))
-							]);
-						}))
-					])
-				])
-			]) : null
 		]);
 	}
 
@@ -1639,12 +1999,11 @@
 
 	function renderIntegrationsTab() {
 		const aiEnabled = Boolean(state.modules.content_ai);
-		const gscEnabled = Boolean(state.modules.search_console);
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Optional BYOK Content AI & Google Search Console'),
+					h('h2', null, 'Optional BYOK Content AI'),
 					h('p', { className: 'vsa-seo-panel-desc' }, 'Bring your own API keys. Keys stay strictly on your WordPress server and are never exposed in public pages.')
 				])
 			]),
@@ -1713,66 +2072,6 @@
 					textField('integrations', 'gemini_model', 'Gemini Model', 'Default: gemini-3.5-flash-lite'),
 					textField('integrations', 'openai_api_key', 'OpenAI API Key', 'Masked when saved. Clear and enter a new value to replace.', 'password'),
 					textField('integrations', 'openai_model', 'OpenAI Model', 'Default: gpt-4o-mini')
-				]),
-				h('div', { className: 'vsa-seo-section-card' }, [
-					h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;' }, [
-						h('h3', { style: 'margin:0;' }, 'Google Search Console (BYO Google Cloud OAuth 2.0)'),
-						!gscEnabled ? h('button', {
-							type: 'button',
-							className: 'button button-secondary button-small',
-							onClick: function () {
-								state.modules.search_console = true;
-								saveSection('modules');
-							}
-						}, 'Enable Search Console Module') : h('span', { className: 'vsa-seo-status-chip is-ready' }, 'Module Enabled')
-					]),
-					h('div', { className: 'vsa-seo-guide-box' }, [
-						h('h4', null, 'Beginner Guide: Connect Google Search Console (100% Free)'),
-						h('ol', null, [
-							h('li', null, 'Open Google Cloud Console, create/select a project, and enable the Google Search Console API.'),
-							h('li', null, 'Under Credentials → Create Credentials → OAuth client ID (Application type: Web application).'),
-							h('li', null, [
-								'Add this Authorized Redirect URI: ',
-								h('code', null, cfg.gscRedirect || '')
-							]),
-							h('li', null, 'Paste Client ID & Client Secret below, click Save Changes, then click "Authorize in Analytics (GSC)".')
-						]),
-						h('div', { className: 'vsa-seo-guide-actions' }, [
-							h('a', {
-								href: 'https://console.cloud.google.com/apis/library/searchconsole.googleapis.com',
-								target: '_blank',
-								rel: 'noopener noreferrer',
-								className: 'button button-secondary button-small'
-							}, 'Enable Search Console API ↗'),
-							h('a', {
-								href: 'https://console.cloud.google.com/apis/credentials',
-								target: '_blank',
-								rel: 'noopener noreferrer',
-								className: 'button button-secondary button-small'
-							}, 'Open Google Cloud Credentials ↗'),
-							h('button', {
-								type: 'button',
-								className: 'button button-secondary button-small',
-								onClick: function () {
-									if (navigator.clipboard && cfg.gscRedirect) {
-										navigator.clipboard.writeText(cfg.gscRedirect);
-										showNotice('Authorized Redirect URI copied to clipboard.', false);
-									}
-								}
-							}, 'Copy Redirect URI'),
-							h('button', {
-								type: 'button',
-								className: 'button button-primary button-small',
-								onClick: function () {
-									state.activeTab = 'analytics';
-									render();
-								}
-							}, 'Go to Analytics (GSC)')
-						])
-					]),
-					textField('integrations', 'gsc_client_id', 'Google OAuth Client ID', 'Paste the Client ID from Google Cloud Console.'),
-					textField('integrations', 'gsc_client_secret', 'Google OAuth Client Secret', 'Masked when saved.', 'password'),
-					textField('integrations', 'gsc_site_url', 'Verified Property URL', 'Example: https://example.com/ or sc-domain:example.com', 'url')
 				])
 			]),
 			buildActionBar('integrations', function () { saveSection('integrations'); })
@@ -1873,6 +2172,10 @@
 							h('a', { href: 'https://github.com/dsvakola/VSA-Smart-SEO-Suite', target: '_blank', rel: 'noopener noreferrer' }, 'https://github.com/dsvakola/VSA-Smart-SEO-Suite')
 						]),
 						h('li', null, [
+							h('strong', null, 'Privacy Policy: '),
+							h('a', { href: 'https://github.com/dsvakola/VSA-Smart-SEO-Suite/blob/main/privacy-policy.md', target: '_blank', rel: 'noopener noreferrer' }, 'privacy-policy.md')
+						]),
+						h('li', null, [
 							h('strong', null, 'Support Email: '),
 							h('a', { href: 'mailto:softinquiry@vsa.edu.in' }, 'softinquiry@vsa.edu.in')
 						]),
@@ -1933,6 +2236,12 @@
 			case 'titles':
 				view = renderTitlesTab();
 				break;
+			case 'statistics':
+				view = renderStatisticsTab();
+				break;
+			case 'audit':
+				view = renderAuditTab();
+				break;
 			case 'related':
 				view = renderRelatedTab();
 				break;
@@ -1944,9 +2253,6 @@
 				break;
 			case 'monitor404':
 				view = renderMonitor404Tab();
-				break;
-			case 'analytics':
-				view = renderAnalyticsTab();
 				break;
 			case 'integrations':
 				view = renderIntegrationsTab();

@@ -29,7 +29,7 @@ final class Settings {
 	 * @return string[]
 	 */
 	public static function get_secret_keys() {
-		return array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret', 'gsc_access_token', 'gsc_refresh_token' );
+		return array( 'gemini_api_key', 'openai_api_key' );
 	}
 
 	/**
@@ -64,10 +64,11 @@ final class Settings {
 			'monitor_404'      => true,
 			'breadcrumbs'      => true,
 			'related_posts'    => false,
+			'statistics'       => false,
+			'auto_audit'       => false,
 			'image_seo'        => true,
 			'link_counter'     => true,
 			'content_ai'       => false,
-			'search_console'   => false,
 			'role_manager'     => true,
 		);
 	}
@@ -152,12 +153,6 @@ final class Settings {
 			'gemini_model'      => 'gemini-3.5-flash-lite',
 			'openai_api_key'    => '',
 			'openai_model'      => 'gpt-4o-mini',
-			'gsc_client_id'     => '',
-			'gsc_client_secret' => '',
-			'gsc_site_url'      => home_url( '/' ),
-			'gsc_access_token'  => '',
-			'gsc_refresh_token' => '',
-			'gsc_token_expires' => 0,
 		);
 	}
 
@@ -183,6 +178,95 @@ final class Settings {
 	public static function is_module_enabled( $module_id ) {
 		$modules = self::get_modules();
 		return ! empty( $modules[ $module_id ] );
+	}
+
+	/**
+	 * Default Website Statistics settings.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_stats() {
+		return array(
+			'exclude_logged_in' => true,
+			'respect_dnt'       => false,
+			'retention_days'    => 400,
+		);
+	}
+
+	/**
+	 * Website Statistics settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_stats() {
+		$saved = get_option( 'vsa_seo_stats_settings', array() );
+		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::get_default_stats() );
+	}
+
+	/**
+	 * Saves Website Statistics settings.
+	 *
+	 * @param array<string, mixed> $input Raw input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_stats( array $input ) {
+		$cur   = self::get_stats();
+		$clean = array(
+			'exclude_logged_in' => isset( $input['exclude_logged_in'] ) ? (bool) $input['exclude_logged_in'] : $cur['exclude_logged_in'],
+			'respect_dnt'       => isset( $input['respect_dnt'] ) ? (bool) $input['respect_dnt'] : $cur['respect_dnt'],
+			'retention_days'    => isset( $input['retention_days'] ) ? max( 30, min( 1825, absint( $input['retention_days'] ) ) ) : $cur['retention_days'],
+		);
+		update_option( 'vsa_seo_stats_settings', $clean, false );
+		return self::get_stats();
+	}
+
+	/**
+	 * Default Auto SEO Audit settings. Everything that edits content is OFF until the owner opts in.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_audit() {
+		return array(
+			'auto_run'       => false,
+			'include_drafts' => true,
+			'post_types'     => array( 'post', 'page' ),
+			'allow_alt_fix'  => false,
+			'allow_desc_fix' => false,
+		);
+	}
+
+	/**
+	 * Auto SEO Audit settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_audit() {
+		$saved = get_option( 'vsa_seo_audit_settings', array() );
+		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::get_default_audit() );
+	}
+
+	/**
+	 * Saves Auto SEO Audit settings.
+	 *
+	 * @param array<string, mixed> $input Raw input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_audit( array $input ) {
+		$cur   = self::get_audit();
+		$types = $cur['post_types'];
+		if ( isset( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
+			$public = array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) );
+			$types  = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), $public ) );
+		}
+		$clean = array(
+			'auto_run'       => isset( $input['auto_run'] ) ? (bool) $input['auto_run'] : $cur['auto_run'],
+			'include_drafts' => isset( $input['include_drafts'] ) ? (bool) $input['include_drafts'] : $cur['include_drafts'],
+			'post_types'     => $types,
+			'allow_alt_fix'  => isset( $input['allow_alt_fix'] ) ? (bool) $input['allow_alt_fix'] : $cur['allow_alt_fix'],
+			'allow_desc_fix' => isset( $input['allow_desc_fix'] ) ? (bool) $input['allow_desc_fix'] : $cur['allow_desc_fix'],
+		);
+		update_option( 'vsa_seo_audit_settings', $clean, false );
+		return self::get_audit();
 	}
 
 	/**
@@ -487,22 +571,14 @@ final class Settings {
 			$clean['ai_provider'] = $input['ai_provider'];
 		}
 
-		$text_fields = array( 'gemini_model', 'openai_model', 'gsc_client_id' );
+		$text_fields = array( 'gemini_model', 'openai_model' );
 		foreach ( $text_fields as $field ) {
 			if ( isset( $input[ $field ] ) ) {
 				$clean[ $field ] = sanitize_text_field( (string) $input[ $field ] );
 			}
 		}
 
-		if ( isset( $input['gsc_site_url'] ) ) {
-			$site_input = trim( (string) $input['gsc_site_url'] );
-			// Domain properties use the "sc-domain:" form, which is not a URL.
-			$clean['gsc_site_url'] = 0 === strpos( $site_input, 'sc-domain:' )
-				? 'sc-domain:' . preg_replace( '/[^a-z0-9.\-]/i', '', substr( $site_input, 10 ) )
-				: esc_url_raw( $site_input );
-		}
-
-		$secret_fields = array( 'gemini_api_key', 'openai_api_key', 'gsc_client_secret' );
+		$secret_fields = array( 'gemini_api_key', 'openai_api_key' );
 		foreach ( $secret_fields as $field ) {
 			if ( isset( $input[ $field ] ) ) {
 				$raw_val = sanitize_text_field( (string) $input[ $field ] );
@@ -511,10 +587,6 @@ final class Settings {
 					$clean[ $field ] = $raw_val;
 				}
 			}
-		}
-
-		if ( $clean['gsc_site_url'] !== $current['gsc_site_url'] || $clean['gsc_client_id'] !== $current['gsc_client_id'] ) {
-			delete_transient( 'vsa_seo_gsc_report' );
 		}
 
 		self::save_integrations( $clean );

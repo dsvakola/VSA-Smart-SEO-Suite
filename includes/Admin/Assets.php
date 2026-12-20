@@ -13,7 +13,6 @@ use VSA\SmartSeoSuite\Core\RestApi;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Core\Variables;
 use VSA\SmartSeoSuite\Modules\InstantIndexing\InstantIndexingModule;
-use VSA\SmartSeoSuite\Modules\SearchConsole\SearchConsoleModule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -52,9 +51,25 @@ final class Assets {
 		);
 
 		wp_enqueue_script(
+			'vsa-seo-analyzer-core',
+			VSA_SEO_URL . 'assets/js/analyzer-core.js',
+			array(),
+			VSA_SEO_VERSION,
+			true
+		);
+
+		wp_enqueue_script(
+			'vsa-seo-audit-runner',
+			VSA_SEO_URL . 'assets/js/audit-runner.js',
+			array( 'vsa-seo-analyzer-core' ),
+			VSA_SEO_VERSION,
+			true
+		);
+
+		wp_enqueue_script(
 			'vsa-seo-admin-app',
 			VSA_SEO_URL . 'assets/js/admin-app.js',
-			array(),
+			array( 'vsa-seo-audit-runner' ),
 			VSA_SEO_VERSION,
 			true
 		);
@@ -62,8 +77,6 @@ final class Assets {
 		$integrations = Settings::get_integrations();
 		$integrations['gemini_api_key']    = Settings::mask_secret( $integrations['gemini_api_key'] );
 		$integrations['openai_api_key']    = Settings::mask_secret( $integrations['openai_api_key'] );
-		$integrations['gsc_client_secret'] = Settings::mask_secret( $integrations['gsc_client_secret'] );
-		unset( $integrations['gsc_access_token'], $integrations['gsc_refresh_token'] );
 
 		wp_localize_script(
 			'vsa-seo-admin-app',
@@ -77,6 +90,8 @@ final class Assets {
 				'general'      => Settings::get_general(),
 				'titles'       => Settings::get_titles(),
 				'related'      => Settings::get_related(),
+				'stats'        => Settings::get_stats(),
+				'audit'        => Settings::get_audit(),
 				'postTypes'    => array_values( array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) ) ),
 				'integrations' => $integrations,
 				'variables'    => Variables::get_supported_tags(),
@@ -88,7 +103,6 @@ final class Assets {
 				'indexnowKey'  => InstantIndexingModule::get_or_create_key(),
 				'indexnowLog'  => InstantIndexingModule::get_log(),
 				'wizardDone'   => (bool) get_option( 'vsa_seo_wizard_completed', false ),
-				'gscRedirect'  => SearchConsoleModule::get_redirect_uri(),
 				'i18n'         => array(
 					'saving'      => __( 'Saving...', 'vsa-smart-seo-suite' ),
 					'saveChanges' => __( 'Save Changes', 'vsa-smart-seo-suite' ),
