@@ -14,14 +14,18 @@
 			byId[m[1]] = pill;
 		}
 	});
-	const ids = Object.keys(byId);
+	// Only a few rows per visit, so opening the list never floods the server.
+	const ids = Object.keys(byId).slice(0, 6);
 	if (!ids.length) {
 		return;
 	}
 
 	async function go() {
-		for (let i = 0; i < ids.length; i += 5) {
-			const chunk = ids.slice(i, i + 5);
+		for (let i = 0; i < ids.length; i += 3) {
+			if (i > 0) {
+				await window.VsaSeoAudit.sleep(2000);
+			}
+			const chunk = ids.slice(i, i + 3);
 			try {
 				const batch = await window.VsaSeoAudit.call(cfg, 'GET', 'audit/batch?ids=' + chunk.join(','));
 				const saved = await window.VsaSeoAudit.scoreAndSave(cfg, batch.items, batch.context);

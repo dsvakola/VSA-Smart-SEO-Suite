@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.5.0
+Stable tag: 1.5.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,11 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.5.1 =
+* Fix: the Auto SEO Audit now works at a gentle pace (3 posts at a time with a pause), so hosting firewalls no longer block the admin after a large audit. If the host still answers with a web page instead of data, the audit pauses, retries once and then stops with a clear message; press the button again later to continue.
+* Fix: "Score Automatically" on the Posts/Pages list now scores at most 6 rows per visit.
+* Fix: titles with apostrophes (for example Norton's Theorem) show correctly in the audit.
 
 = 1.5.0 =
 * New: Auto SEO Audit module (off by default). Scores every post and page (published and, optionally, drafts) with the same checks as the editor, so "N/A" scores in the Posts and Pages lists are filled in. Runs a few posts at a time and can be stopped and resumed.

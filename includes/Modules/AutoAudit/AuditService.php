@@ -178,7 +178,7 @@ final class AuditService {
 		$imgs = self::image_report( $post );
 		return array(
 			'id'          => (int) $post->ID,
-			'title'       => get_the_title( $post ),
+			'title'       => self::plain_title( $post ),
 			'status'      => $post->post_status,
 			'type'        => $post->post_type,
 			'slug'        => '' !== $post->post_name ? $post->post_name : sanitize_title( $post->post_title ),
@@ -193,6 +193,16 @@ final class AuditService {
 			'images'      => $imgs,
 			'editLink'    => get_edit_post_link( $post->ID, 'raw' ),
 		);
+	}
+
+	/**
+	 * Post title as plain text (no HTML entities such as &#8217;).
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return string
+	 */
+	public static function plain_title( \WP_Post $post ) {
+		return html_entity_decode( wp_strip_all_tags( get_the_title( $post ) ), ENT_QUOTES, 'UTF-8' );
 	}
 
 	/**
@@ -311,7 +321,7 @@ final class AuditService {
 			$imgs    = self::image_report( $post );
 			$items[] = array(
 				'id'              => (int) $post->ID,
-				'title'           => get_the_title( $post ),
+				'title'           => self::plain_title( $post ),
 				'type'            => $post->post_type,
 				'status'          => $post->post_status,
 				'missing'         => (int) $imgs['missing'],
@@ -356,7 +366,7 @@ final class AuditService {
 			|| preg_match( '/^[0-9a-f\s]{12,}$/i', $candidate );
 		if ( $generic ) {
 			$kw        = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_KEYWORDS, true ) );
-			$candidate = ! empty( $kw['primary'] ) ? (string) $kw['primary'] : wp_strip_all_tags( get_the_title( $post ) );
+			$candidate = ! empty( $kw['primary'] ) ? (string) $kw['primary'] : self::plain_title( $post );
 		}
 		$candidate = wp_strip_all_tags( $candidate );
 		if ( strlen( $candidate ) > 125 ) {
@@ -494,7 +504,7 @@ final class AuditService {
 		}
 
 		$changes['id']    = (int) $post_id;
-		$changes['title'] = get_the_title( $post );
+		$changes['title'] = self::plain_title( $post );
 		return $changes;
 	}
 
