@@ -25,7 +25,7 @@ final class RestApi {
 	/**
 	 * REST namespace.
 	 */
-	public const NAMESPACE = 'vsa-seo/v1';
+	public const REST_NAMESPACE = 'vsa-seo/v1';
 
 	/**
 	 * Registers plugin REST routes.
@@ -34,7 +34,7 @@ final class RestApi {
 	 */
 	public static function register_routes() {
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/settings',
 			array(
 				array(
@@ -51,7 +51,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/roles',
 			array(
 				array(
@@ -68,7 +68,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/sitemap/flush',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -78,7 +78,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/indexnow/submit',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -88,7 +88,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/indexnow/regenerate',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -98,7 +98,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/redirects',
 			array(
 				array(
@@ -115,7 +115,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/redirects/(?P<id>\d+)',
 			array(
 				'methods'             => \WP_REST_Server::DELETABLE,
@@ -125,7 +125,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/redirects/csv',
 			array(
 				array(
@@ -142,7 +142,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/404-logs',
 			array(
 				array(
@@ -159,7 +159,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/links/suggestions',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -171,7 +171,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/wizard/complete',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -181,7 +181,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/import/detect',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -191,7 +191,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/import/batch',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -201,7 +201,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/ai/suggest',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -211,7 +211,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/ai/test',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -221,7 +221,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/stats/report',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -266,9 +266,9 @@ final class RestApi {
 	 * @return \WP_REST_Response
 	 */
 	public static function get_settings() {
-		$integrations = Settings::get_integrations();
-		$integrations['gemini_api_key']    = Settings::mask_secret( $integrations['gemini_api_key'] );
-		$integrations['openai_api_key']    = Settings::mask_secret( $integrations['openai_api_key'] );
+		$integrations                   = Settings::get_integrations();
+		$integrations['gemini_api_key'] = Settings::mask_secret( $integrations['gemini_api_key'] );
+		$integrations['openai_api_key'] = Settings::mask_secret( $integrations['openai_api_key'] );
 
 		return rest_ensure_response(
 			array(
@@ -324,9 +324,9 @@ final class RestApi {
 				$saved = Settings::update_audit( $data );
 				break;
 			case 'integrations':
-				$saved = Settings::update_integrations( $data );
-				$saved['gemini_api_key']    = Settings::mask_secret( $saved['gemini_api_key'] );
-				$saved['openai_api_key']    = Settings::mask_secret( $saved['openai_api_key'] );
+				$saved                   = Settings::update_integrations( $data );
+				$saved['gemini_api_key'] = Settings::mask_secret( $saved['gemini_api_key'] );
+				$saved['openai_api_key'] = Settings::mask_secret( $saved['openai_api_key'] );
 				break;
 			default:
 				return new \WP_Error(
@@ -481,7 +481,7 @@ final class RestApi {
 			RedirectRepository::get_list(
 				array(
 					'page'     => absint( $request->get_param( 'page' ) ),
-					'per_page' => absint( $request->get_param( 'per_page' ) ) ?: 25,
+					'per_page' => ( absint( $request->get_param( 'per_page' ) ) > 0 ? absint( $request->get_param( 'per_page' ) ) : 25 ),
 					'search'   => (string) $request->get_param( 'search' ),
 				)
 			)
@@ -602,7 +602,7 @@ final class RestApi {
 			Log404Repository::get_list(
 				array(
 					'page'     => absint( $request->get_param( 'page' ) ),
-					'per_page' => absint( $request->get_param( 'per_page' ) ) ?: 25,
+					'per_page' => ( absint( $request->get_param( 'per_page' ) ) > 0 ? absint( $request->get_param( 'per_page' ) ) : 25 ),
 					'search'   => (string) $request->get_param( 'search' ),
 					'orderby'  => (string) $request->get_param( 'orderby' ),
 				)
@@ -686,7 +686,7 @@ final class RestApi {
 		$source     = sanitize_key( (string) $request->get_param( 'source' ) );
 		$step       = sanitize_key( (string) $request->get_param( 'step' ) );
 		$offset     = absint( $request->get_param( 'offset' ) );
-		$batch_size = absint( $request->get_param( 'batch_size' ) ) ?: 50;
+		$batch_size = ( absint( $request->get_param( 'batch_size' ) ) > 0 ? absint( $request->get_param( 'batch_size' ) ) : 50 );
 
 		return rest_ensure_response( ImporterModule::run_batch( $source, $step, $offset, $batch_size ) );
 	}

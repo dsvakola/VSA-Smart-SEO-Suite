@@ -27,8 +27,8 @@ final class LinkRepository {
 	/**
 	 * Replaces parsed links for a given post.
 	 *
-	 * @param int                               $post_id Post ID.
-	 * @param array<int, array<string, mixed>>  $links   Parsed link records.
+	 * @param int                              $post_id Post ID.
+	 * @param array<int, array<string, mixed>> $links   Parsed link records.
 	 * @return void
 	 */
 	public static function replace_post_links( $post_id, array $links ) {
@@ -40,22 +40,19 @@ final class LinkRepository {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->delete( $table, array( 'post_id' => $post_id ), array( '%d' ) );
 
-		$rows = array();
 		foreach ( $links as $link ) {
-			$rows[] = $wpdb->prepare(
-				'(%d, %d, %s, %s, %d)',
-				$post_id,
-				absint( isset( $link['target_post_id'] ) ? $link['target_post_id'] : 0 ),
-				substr( esc_url_raw( (string) $link['target_url'] ), 0, 500 ),
-				'external' === $link['link_type'] ? 'external' : 'internal',
-				! empty( $link['is_nofollow'] ) ? 1 : 0
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			$wpdb->insert(
+				$table,
+				array(
+					'post_id'        => $post_id,
+					'target_post_id' => absint( isset( $link['target_post_id'] ) ? $link['target_post_id'] : 0 ),
+					'target_url'     => substr( esc_url_raw( (string) $link['target_url'] ), 0, 500 ),
+					'link_type'      => 'external' === $link['link_type'] ? 'external' : 'internal',
+					'is_nofollow'    => ! empty( $link['is_nofollow'] ) ? 1 : 0,
+				),
+				array( '%d', '%d', '%s', '%s', '%d' )
 			);
-		}
-
-		// Insert in chunks with one query per chunk instead of one per link.
-		foreach ( array_chunk( $rows, 100 ) as $chunk ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Rows are individually prepared above.
-			$wpdb->query( $wpdb->prepare( 'INSERT INTO %i (post_id, target_post_id, target_url, link_type, is_nofollow) VALUES ', $table ) . implode( ',', $chunk ) );
 		}
 	}
 
@@ -115,7 +112,7 @@ final class LinkRepository {
 			foreach ( $out_rows as $r ) {
 				$pid = (int) $r['post_id'];
 				if ( isset( $out[ $pid ] ) ) {
-					$key                = 'external' === $r['link_type'] ? 'outgoing_external' : 'outgoing_internal';
+					$key                 = 'external' === $r['link_type'] ? 'outgoing_external' : 'outgoing_internal';
 					$out[ $pid ][ $key ] = (int) $r['cnt'];
 				}
 			}
@@ -166,7 +163,7 @@ final class LinkRepository {
 				$post_id
 			)
 		);
-		$exclude = array_merge( array( $post_id ), array_map( 'absint', is_array( $already_linked ) ? $already_linked : array() ) );
+		$exclude        = array_merge( array( $post_id ), array_map( 'absint', is_array( $already_linked ) ? $already_linked : array() ) );
 
 		$types = get_post_types( array( 'public' => true ), 'names' );
 		unset( $types['attachment'] );
@@ -190,8 +187,7 @@ final class LinkRepository {
 		$base = array(
 			'post_type'           => array_values( $types ),
 			'post_status'         => 'publish',
-			'post__not_in'        => $exclude,
-			'posts_per_page'      => 12,
+			'posts_per_page'      => 12 + count( $exclude ),
 			'orderby'             => 'modified',
 			'order'               => 'DESC',
 			'no_found_rows'       => true,
@@ -200,9 +196,9 @@ final class LinkRepository {
 
 		$scores = array();
 		$posts  = array();
-		$add    = static function ( $found, $points ) use ( &$scores, &$posts ) {
+		$add    = static function ( $found, $points ) use ( &$scores, &$posts, $exclude ) {
 			foreach ( $found as $p ) {
-				if ( $p instanceof \WP_Post ) {
+				if ( $p instanceof \WP_Post && ! in_array( (int) $p->ID, $exclude, true ) ) {
 					$posts[ $p->ID ]  = $p;
 					$scores[ $p->ID ] = ( $scores[ $p->ID ] ?? 0 ) + $points;
 				}

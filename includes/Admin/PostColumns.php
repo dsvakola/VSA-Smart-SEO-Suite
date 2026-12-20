@@ -103,9 +103,9 @@ final class PostColumns {
 		}
 
 		if ( 'vsa_seo_details' === $column_name ) {
-			$kw_data  = PostMeta::decode_input( get_post_meta( $post_id, PostMeta::KEY_KEYWORDS, true ) );
-			$primary  = ! empty( $kw_data['primary'] ) ? (string) $kw_data['primary'] : '';
-			$is_pil   = '1' === (string) get_post_meta( $post_id, PostMeta::KEY_PILLAR, true );
+			$kw_data = PostMeta::decode_input( get_post_meta( $post_id, PostMeta::KEY_KEYWORDS, true ) );
+			$primary = ! empty( $kw_data['primary'] ) ? (string) $kw_data['primary'] : '';
+			$is_pil  = '1' === (string) get_post_meta( $post_id, PostMeta::KEY_PILLAR, true );
 
 			if ( '' !== $primary ) {
 				echo '<strong>' . esc_html( $primary ) . '</strong>';

@@ -25,6 +25,13 @@
 		let json = null;
 		try { json = JSON.parse(text); } catch (e) { json = null; }
 		if (json === null) {
+			// Another plugin may print a script before our data: read the data that follows it.
+			const at = text.search(/[{[]/);
+			if (at > 0) {
+				try { json = JSON.parse(text.slice(at)); } catch (e) { json = null; }
+			}
+		}
+		if (json === null) {
 			const err = new Error(FIREWALL_MSG);
 			err.notJson = true;
 			throw err;

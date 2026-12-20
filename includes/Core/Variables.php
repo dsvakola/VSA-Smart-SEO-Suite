@@ -21,20 +21,20 @@ final class Variables {
 	 */
 	public static function get_supported_tags() {
 		return array(
-			'%title%'            => __( 'Current post, page, or archive title', 'vsa-smart-seo-suite' ),
-			'%sep%'              => __( 'Configured title separator', 'vsa-smart-seo-suite' ),
-			'%sitename%'         => __( 'Site title from WordPress General Settings', 'vsa-smart-seo-suite' ),
-			'%sitedesc%'         => __( 'Site tagline from WordPress General Settings', 'vsa-smart-seo-suite' ),
-			'%excerpt%'          => __( 'Post excerpt or auto-trimmed summary', 'vsa-smart-seo-suite' ),
-			'%category%'         => __( 'Primary or current category name', 'vsa-smart-seo-suite' ),
-			'%tag%'              => __( 'Current tag name', 'vsa-smart-seo-suite' ),
-			'%author%'           => __( 'Post or archive author display name', 'vsa-smart-seo-suite' ),
-			'%date%'             => __( 'Published date', 'vsa-smart-seo-suite' ),
-			'%modified%'         => __( 'Last modified date', 'vsa-smart-seo-suite' ),
-			'%page%'             => __( 'Pagination label when on page 2 or higher', 'vsa-smart-seo-suite' ),
-			'%searchphrase%'     => __( 'Current search query', 'vsa-smart-seo-suite' ),
-			'%currentyear%'      => __( 'Current 4-digit year', 'vsa-smart-seo-suite' ),
-			'%filename%'         => __( 'Attachment filename without extension', 'vsa-smart-seo-suite' ),
+			'%title%'        => __( 'Current post, page, or archive title', 'vsa-smart-seo-suite' ),
+			'%sep%'          => __( 'Configured title separator', 'vsa-smart-seo-suite' ),
+			'%sitename%'     => __( 'Site title from WordPress General Settings', 'vsa-smart-seo-suite' ),
+			'%sitedesc%'     => __( 'Site tagline from WordPress General Settings', 'vsa-smart-seo-suite' ),
+			'%excerpt%'      => __( 'Post excerpt or auto-trimmed summary', 'vsa-smart-seo-suite' ),
+			'%category%'     => __( 'Primary or current category name', 'vsa-smart-seo-suite' ),
+			'%tag%'          => __( 'Current tag name', 'vsa-smart-seo-suite' ),
+			'%author%'       => __( 'Post or archive author display name', 'vsa-smart-seo-suite' ),
+			'%date%'         => __( 'Published date', 'vsa-smart-seo-suite' ),
+			'%modified%'     => __( 'Last modified date', 'vsa-smart-seo-suite' ),
+			'%page%'         => __( 'Pagination label when on page 2 or higher', 'vsa-smart-seo-suite' ),
+			'%searchphrase%' => __( 'Current search query', 'vsa-smart-seo-suite' ),
+			'%currentyear%'  => __( 'Current 4-digit year', 'vsa-smart-seo-suite' ),
+			'%filename%'     => __( 'Attachment filename without extension', 'vsa-smart-seo-suite' ),
 		);
 	}
 
@@ -103,8 +103,8 @@ final class Variables {
 			}
 		}
 
-		$paged     = max( 1, absint( get_query_var( 'paged' ) ), absint( get_query_var( 'page' ) ) );
-		$page_str  = $paged > 1
+		$paged    = max( 1, absint( get_query_var( 'paged' ) ), absint( get_query_var( 'page' ) ) );
+		$page_str = $paged > 1
 			? sprintf(
 				/* translators: %d: Current page number. */
 				__( 'Page %d', 'vsa-smart-seo-suite' ),
@@ -159,6 +159,12 @@ final class Variables {
 		return $title;
 	}
 
+	/**
+	 * Cached excerpt for a post.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return string
+	 */
 	private static function build_excerpt( \WP_Post $post ) {
 		static $cache = array();
 		$cache_key    = $post->ID . '|' . $post->post_modified_gmt;
@@ -169,6 +175,12 @@ final class Variables {
 		return $cache[ $cache_key ];
 	}
 
+	/**
+	 * Builds an excerpt from the post excerpt or content.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return string
+	 */
 	private static function compute_excerpt( \WP_Post $post ) {
 		$raw = '' !== trim( (string) $post->post_excerpt )
 			? $post->post_excerpt

@@ -100,7 +100,7 @@ final class AutoAuditModule implements ModuleInterface {
 			'vsa-seo-audit-list',
 			'vsaSeoAuditList',
 			array(
-				'restUrl' => esc_url_raw( rest_url( RestApi::NAMESPACE . '/' ) ),
+				'restUrl' => esc_url_raw( rest_url( RestApi::REST_NAMESPACE . '/' ) ),
 				'nonce'   => wp_create_nonce( 'wp_rest' ),
 			)
 		);

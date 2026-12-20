@@ -229,7 +229,7 @@ final class InstantIndexingModule implements ModuleInterface {
 	public static function submit_urls( array $urls ) {
 		$clean_urls = array();
 		foreach ( $urls as $u ) {
-			$esc = esc_url_raw( trim( (string) $u ) );
+			$esc      = esc_url_raw( trim( (string) $u ) );
 			$own_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
 			if ( '' !== $esc && 0 === strpos( $esc, 'http' ) && strtolower( (string) wp_parse_url( $esc, PHP_URL_HOST ) ) === $own_host ) {
 				$clean_urls[] = $esc;

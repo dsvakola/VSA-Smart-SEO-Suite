@@ -150,7 +150,7 @@ final class TitlesMetaModule implements ModuleInterface {
 				$post_rob = $meta['robots'];
 				// A per-post robots choice exists only once it has been stored (see Metabox::save_metabox).
 				$has_post_choice = '' !== (string) get_post_meta( $post->ID, PostMeta::KEY_ROBOTS, true );
-				$adv_rob  = $meta['advanced_robots'];
+				$adv_rob         = $meta['advanced_robots'];
 
 				$default_noindex = ( 'post' === $post->post_type && ! empty( $titles_cfg['post_noindex'] ) )
 					|| ( 'page' === $post->post_type && ! empty( $titles_cfg['page_noindex'] ) );
@@ -234,11 +234,11 @@ final class TitlesMetaModule implements ModuleInterface {
 		$post = is_singular() ? get_queried_object() : null;
 		$meta = ( $post instanceof \WP_Post ) ? PostMeta::get_all( $post->ID ) : null;
 
-		$social       = $meta ? $meta['social'] : array();
-		$og_title     = ! empty( $social['og_title'] ) ? Variables::replace( $social['og_title'], $post ? array( 'post' => $post ) : array() ) : $title;
-		$og_desc      = ! empty( $social['og_description'] ) ? Variables::replace( $social['og_description'], $post ? array( 'post' => $post ) : array() ) : $description;
-		$og_image     = $this->resolve_social_image( $post, $social, 'og' );
-		$og_type      = is_singular() && ! is_front_page() ? 'article' : 'website';
+		$social   = $meta ? $meta['social'] : array();
+		$og_title = ! empty( $social['og_title'] ) ? Variables::replace( $social['og_title'], $post ? array( 'post' => $post ) : array() ) : $title;
+		$og_desc  = ! empty( $social['og_description'] ) ? Variables::replace( $social['og_description'], $post ? array( 'post' => $post ) : array() ) : $description;
+		$og_image = $this->resolve_social_image( $post, $social, 'og' );
+		$og_type  = is_singular() && ! is_front_page() ? 'article' : 'website';
 
 		if ( ! empty( $titles_cfg['og_enabled'] ) ) {
 			echo '<meta property="og:locale" content="' . esc_attr( get_locale() ) . '" />' . "\n";
@@ -263,11 +263,11 @@ final class TitlesMetaModule implements ModuleInterface {
 		}
 
 		if ( ! empty( $titles_cfg['twitter_enabled'] ) ) {
-			$use_fb    = ! isset( $social['twitter_use_fb'] ) || ! empty( $social['twitter_use_fb'] );
-			$tw_card   = ! empty( $social['twitter_card_type'] ) ? $social['twitter_card_type'] : $titles_cfg['twitter_card_type'];
-			$tw_title  = ! $use_fb && ! empty( $social['twitter_title'] ) ? Variables::replace( $social['twitter_title'], $post ? array( 'post' => $post ) : array() ) : $og_title;
-			$tw_desc   = ! $use_fb && ! empty( $social['twitter_description'] ) ? Variables::replace( $social['twitter_description'], $post ? array( 'post' => $post ) : array() ) : $og_desc;
-			$tw_image  = ! $use_fb && ! empty( $social['twitter_image'] ) ? $social['twitter_image'] : $og_image;
+			$use_fb   = ! isset( $social['twitter_use_fb'] ) || ! empty( $social['twitter_use_fb'] );
+			$tw_card  = ! empty( $social['twitter_card_type'] ) ? $social['twitter_card_type'] : $titles_cfg['twitter_card_type'];
+			$tw_title = ! $use_fb && ! empty( $social['twitter_title'] ) ? Variables::replace( $social['twitter_title'], $post ? array( 'post' => $post ) : array() ) : $og_title;
+			$tw_desc  = ! $use_fb && ! empty( $social['twitter_description'] ) ? Variables::replace( $social['twitter_description'], $post ? array( 'post' => $post ) : array() ) : $og_desc;
+			$tw_image = ! $use_fb && ! empty( $social['twitter_image'] ) ? $social['twitter_image'] : $og_image;
 
 			echo '<meta name="twitter:card" content="' . esc_attr( $tw_card ) . '" />' . "\n";
 			if ( '' !== $tw_title ) {
@@ -303,8 +303,13 @@ final class TitlesMetaModule implements ModuleInterface {
 		return $title;
 	}
 
+	/**
+	 * Resolves the SEO title for the current request before filters.
+	 *
+	 * @return string
+	 */
 	private function resolve_base_title() {
-		$cfg = Settings::get_titles();
+		$cfg          = Settings::get_titles();
 		$blog_page_id = ( is_home() && ! is_front_page() ) ? (int) get_option( 'page_for_posts' ) : 0;
 		if ( $blog_page_id ) {
 			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_TITLE, true );
@@ -371,7 +376,7 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function resolve_description() {
-		$cfg = Settings::get_titles();
+		$cfg          = Settings::get_titles();
 		$blog_page_id = ( is_home() && ! is_front_page() ) ? (int) get_option( 'page_for_posts' ) : 0;
 		if ( $blog_page_id ) {
 			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_DESCRIPTION, true );
@@ -426,7 +431,7 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function resolve_canonical() {
-		$url = $this->resolve_base_canonical();
+		$url   = $this->resolve_base_canonical();
 		$paged = max( 1, absint( get_query_var( 'paged' ) ) );
 		if ( '' !== $url && $paged > 1 && ! is_singular() ) {
 			$url = get_pagenum_link( $paged );
@@ -434,6 +439,11 @@ final class TitlesMetaModule implements ModuleInterface {
 		return $url;
 	}
 
+	/**
+	 * Resolves the canonical URL for the current request before filters.
+	 *
+	 * @return string
+	 */
 	private function resolve_base_canonical() {
 		if ( is_404() || is_search() ) {
 			return '';

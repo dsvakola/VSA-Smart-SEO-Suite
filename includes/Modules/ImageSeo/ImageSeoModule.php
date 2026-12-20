@@ -184,6 +184,12 @@ final class ImageSeoModule implements ModuleInterface {
 		return null === $out ? $text : trim( $out );
 	}
 
+	/**
+	 * Turns a file path into readable words.
+	 *
+	 * @param string|false $path File path.
+	 * @return string
+	 */
 	private function clean_filename( $path ) {
 		if ( ! $path ) {
 			return '';

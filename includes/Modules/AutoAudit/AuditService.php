@@ -85,8 +85,17 @@ final class AuditService {
 	 * @return array<string, int>
 	 */
 	public static function summary() {
-		$count = static function ( array $extra ) {
-			$q = new \WP_Query( array_merge( self::base_args(), array( 'posts_per_page' => 1, 'fields' => 'ids' ), $extra ) );
+		$count    = static function ( array $extra ) {
+			$q = new \WP_Query(
+				array_merge(
+					self::base_args(),
+					array(
+						'posts_per_page' => 1,
+						'fields'         => 'ids',
+					),
+					$extra
+				)
+			);
 			return (int) $q->found_posts;
 		};
 		$total    = $count( array() );
@@ -132,7 +141,13 @@ final class AuditService {
 	 * @return array<int, array<string, mixed>>
 	 */
 	public static function batch( $mode, $after_id, $limit, array $ids = array() ) {
-		$args = array_merge( self::base_args(), array( 'posts_per_page' => max( 1, min( 10, $limit ) ), 'no_found_rows' => true ) );
+		$args = array_merge(
+			self::base_args(),
+			array(
+				'posts_per_page' => max( 1, min( 10, $limit ) ),
+				'no_found_rows'  => true,
+			)
+		);
 		if ( $ids ) {
 			$args['post__in'] = $ids;
 		} else {
@@ -177,21 +192,21 @@ final class AuditService {
 		$kw   = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_KEYWORDS, true ) );
 		$imgs = self::image_report( $post );
 		return array(
-			'id'          => (int) $post->ID,
-			'title'       => self::plain_title( $post ),
-			'status'      => $post->post_status,
-			'type'        => $post->post_type,
-			'slug'        => '' !== $post->post_name ? $post->post_name : sanitize_title( $post->post_title ),
-			'content'     => (string) $post->post_content,
-			'excerpt'     => (string) $post->post_excerpt,
-			'primary'     => isset( $kw['primary'] ) ? (string) $kw['primary'] : '',
-			'secondary'   => isset( $kw['secondary'] ) && is_array( $kw['secondary'] ) ? array_values( $kw['secondary'] ) : array(),
-			'pillar'      => '1' === (string) get_post_meta( $post->ID, PostMeta::KEY_PILLAR, true ),
-			'seoTitle'    => (string) get_post_meta( $post->ID, PostMeta::KEY_TITLE, true ),
-			'seoDesc'     => (string) get_post_meta( $post->ID, PostMeta::KEY_DESCRIPTION, true ),
-			'score'       => absint( get_post_meta( $post->ID, PostMeta::KEY_SCORE, true ) ),
-			'images'      => $imgs,
-			'editLink'    => get_edit_post_link( $post->ID, 'raw' ),
+			'id'        => (int) $post->ID,
+			'title'     => self::plain_title( $post ),
+			'status'    => $post->post_status,
+			'type'      => $post->post_type,
+			'slug'      => '' !== $post->post_name ? $post->post_name : sanitize_title( $post->post_title ),
+			'content'   => (string) $post->post_content,
+			'excerpt'   => (string) $post->post_excerpt,
+			'primary'   => isset( $kw['primary'] ) ? (string) $kw['primary'] : '',
+			'secondary' => isset( $kw['secondary'] ) && is_array( $kw['secondary'] ) ? array_values( $kw['secondary'] ) : array(),
+			'pillar'    => '1' === (string) get_post_meta( $post->ID, PostMeta::KEY_PILLAR, true ),
+			'seoTitle'  => (string) get_post_meta( $post->ID, PostMeta::KEY_TITLE, true ),
+			'seoDesc'   => (string) get_post_meta( $post->ID, PostMeta::KEY_DESCRIPTION, true ),
+			'score'     => absint( get_post_meta( $post->ID, PostMeta::KEY_SCORE, true ) ),
+			'images'    => $imgs,
+			'editLink'  => get_edit_post_link( $post->ID, 'raw' ),
 		);
 	}
 
@@ -232,7 +247,7 @@ final class AuditService {
 	 */
 	private static function tag_has_alt( $tag ) {
 		if ( preg_match( '/\salt\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $m ) ) {
-			$val = isset( $m[1] ) && '' !== $m[1] ? $m[1] : ( isset( $m[2] ) ? $m[2] : '' );
+			$val = '' !== $m[1] ? $m[1] : ( $m[2] ?? '' );
 			return '' !== trim( $val );
 		}
 		return false;
@@ -318,7 +333,13 @@ final class AuditService {
 		);
 		$items = array();
 		foreach ( $q->posts as $post ) {
-			$imgs    = self::image_report( $post );
+			$imgs  = self::image_report( $post );
+			$count = (int) $imgs['missing'] + ( $imgs['featuredMissing'] ? 1 : 0 );
+			if ( 0 === $count ) {
+				// Fixed elsewhere (for example in the editor): keep the list honest.
+				update_post_meta( $post->ID, self::META_MISSING_ALT, 0 );
+				continue;
+			}
 			$items[] = array(
 				'id'              => (int) $post->ID,
 				'title'           => self::plain_title( $post ),
@@ -330,8 +351,30 @@ final class AuditService {
 				'editLink'        => get_edit_post_link( $post->ID, 'raw' ),
 			);
 		}
+		$fixed = array();
+		$fq    = new \WP_Query(
+			array_merge(
+				self::base_args(),
+				array(
+					'posts_per_page' => 20,
+					'orderby'        => 'modified',
+					'order'          => 'DESC',
+					'no_found_rows'  => true,
+					'meta_key'       => self::META_UNDO, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				)
+			)
+		);
+		foreach ( $fq->posts as $post ) {
+			$fixed[] = array(
+				'id'       => (int) $post->ID,
+				'title'    => self::plain_title( $post ),
+				'type'     => $post->post_type,
+				'editLink' => get_edit_post_link( $post->ID, 'raw' ),
+			);
+		}
 		return array(
 			'items' => $items,
+			'fixed' => $fixed,
 			'total' => (int) $q->found_posts,
 			'pages' => (int) $q->max_num_pages,
 			'page'  => max( 1, $page ),
@@ -390,7 +433,7 @@ final class AuditService {
 		if ( strlen( $text ) > 155 ) {
 			$cut  = substr( $text, 0, 155 );
 			$pos  = strrpos( $cut, ' ' );
-			$text = rtrim( false !== $pos && $pos > 100 ? substr( $cut, 0, $pos ) : $cut, " ,;:-" ) . '...';
+			$text = rtrim( false !== $pos && $pos > 100 ? substr( $cut, 0, $pos ) : $cut, ' ,;:-' ) . '...';
 		}
 		return $text;
 	}
@@ -457,12 +500,7 @@ final class AuditService {
 			if ( null !== $new_content && $new_content !== $content ) {
 				$undo['content'] = $content;
 				if ( ! $dry_run ) {
-					wp_update_post(
-						array(
-							'ID'           => $post_id,
-							'post_content' => wp_slash( $new_content ),
-						)
-					);
+					self::write_content( $post_id, $new_content );
 				}
 			}
 
@@ -509,6 +547,22 @@ final class AuditService {
 	}
 
 	/**
+	 * Writes post content directly, without running other plugins' save hooks
+	 * (some of them print scripts or redirect, which breaks the REST answer).
+	 * Our own undo record keeps the previous content.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $content New content.
+	 * @return void
+	 */
+	private static function write_content( $post_id, $content ) {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		$wpdb->update( $wpdb->posts, array( 'post_content' => $content ), array( 'ID' => (int) $post_id ), array( '%s' ), array( '%d' ) );
+		clean_post_cache( (int) $post_id );
+	}
+
+	/**
 	 * Reverses the last fix applied to a post.
 	 *
 	 * @param int $post_id Post ID.
@@ -524,12 +578,7 @@ final class AuditService {
 			return new \WP_Error( 'vsa_seo_no_undo', __( 'Nothing to undo for this post.', 'vsa-smart-seo-suite' ), array( 'status' => 404 ) );
 		}
 		if ( isset( $undo['content'] ) && is_string( $undo['content'] ) ) {
-			wp_update_post(
-				array(
-					'ID'           => $post_id,
-					'post_content' => wp_slash( $undo['content'] ),
-				)
-			);
+			self::write_content( $post_id, $undo['content'] );
 		}
 		foreach ( (array) ( $undo['atts'] ?? array() ) as $att_id ) {
 			delete_post_meta( (int) $att_id, '_wp_attachment_image_alt' );

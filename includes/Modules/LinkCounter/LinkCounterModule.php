@@ -147,6 +147,12 @@ final class LinkCounterModule implements ModuleInterface {
 		wp_schedule_single_event( time() + 30, 'vsa_seo_links_reindex' );
 	}
 
+	/**
+	 * Extracts links (URL, type, attributes) from post HTML.
+	 *
+	 * @param string $html Post HTML.
+	 * @return array<int, array<string, mixed>>
+	 */
 	public static function extract_links_from_html( $html ) {
 		if ( '' === $html || false === stripos( $html, '<a' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
 			return array();

@@ -485,16 +485,16 @@ final class SchemaGraph {
 			case 'PodcastEpisode':
 				return array_filter(
 					array(
-						'@type'         => 'PodcastEpisode',
-						'@id'           => $node_id,
-						'name'          => $title,
-						'description'   => $desc,
-						'episodeNumber' => ! empty( $fields['episodeNumber'] ) ? (string) $fields['episodeNumber'] : null,
+						'@type'           => 'PodcastEpisode',
+						'@id'             => $node_id,
+						'name'            => $title,
+						'description'     => $desc,
+						'episodeNumber'   => ! empty( $fields['episodeNumber'] ) ? (string) $fields['episodeNumber'] : null,
 						'associatedMedia' => ! empty( $fields['audioUrl'] ) ? array(
 							'@type'      => 'MediaObject',
 							'contentUrl' => (string) $fields['audioUrl'],
 						) : null,
-						'partOfSeries'  => ! empty( $fields['seriesName'] ) ? array(
+						'partOfSeries'    => ! empty( $fields['seriesName'] ) ? array(
 							'@type' => 'PodcastSeries',
 							'name'  => (string) $fields['seriesName'],
 						) : null,

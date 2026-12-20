@@ -227,11 +227,11 @@ final class ContentAiModule implements ModuleInterface {
 			if ( preg_match( '/^([-*_]\s*){3,}$/', $trim ) ) {
 				continue; // Horizontal rule.
 			}
-			$line = preg_replace( '/^\s{0,3}#{1,6}\s*/', '', $line );          // Heading markers.
-			$line = preg_replace( '/^(\s*)[*+]\s+/', '$1- ', (string) $line );  // Bullets.
-			$line = preg_replace( '/(\*\*|__)(.+?)\1/u', '$2', (string) $line ); // Bold.
-			$line = preg_replace( '/(?<![\w*])\*(?!\s)([^*]+?)\*(?![\w*])/u', '$1', (string) $line ); // Italic.
-			$line = preg_replace( '/`([^`]*)`/', '$1', (string) $line );          // Inline code.
+			$line  = preg_replace( '/^\s{0,3}#{1,6}\s*/', '', $line );          // Heading markers.
+			$line  = preg_replace( '/^(\s*)[*+]\s+/', '$1- ', (string) $line );  // Bullets.
+			$line  = preg_replace( '/(\*\*|__)(.+?)\1/u', '$2', (string) $line ); // Bold.
+			$line  = preg_replace( '/(?<![\w*])\*(?!\s)([^*]+?)\*(?![\w*])/u', '$1', (string) $line ); // Italic.
+			$line  = preg_replace( '/`([^`]*)`/', '$1', (string) $line );          // Inline code.
 			$out[] = rtrim( (string) $line );
 		}
 		$text = implode( "\n", $out );
@@ -239,6 +239,15 @@ final class ContentAiModule implements ModuleInterface {
 		return trim( (string) $text );
 	}
 
+	/**
+	 * Builds the prompt sent to the AI provider.
+	 *
+	 * @param string $task    Task key.
+	 * @param string $title   Post title.
+	 * @param string $keyword Focus keyword.
+	 * @param string $snippet Content snippet.
+	 * @return string
+	 */
 	private static function build_prompt( $task, $title, $keyword, $snippet ) {
 		$rules = "Reply with plain text only: no Markdown, no # headings, no asterisks, no horizontal rules and no introduction or closing remarks.\n\n";
 		$ctx   = "Title: {$title}\nFocus Keyword: {$keyword}\nContent Snippet: " . substr( $snippet, 0, 800 );

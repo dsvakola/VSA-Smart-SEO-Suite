@@ -24,13 +24,82 @@ final class AuditRest {
 	 */
 	public static function register() {
 		$perm = array( RestApi::class, 'can_manage_options' );
-		$ns   = RestApi::NAMESPACE;
-		register_rest_route( $ns, '/audit/summary', array( 'methods' => \WP_REST_Server::READABLE, 'callback' => array( __CLASS__, 'summary' ), 'permission_callback' => $perm ) );
-		register_rest_route( $ns, '/audit/batch', array( 'methods' => \WP_REST_Server::READABLE, 'callback' => array( __CLASS__, 'batch' ), 'permission_callback' => $perm ) );
-		register_rest_route( $ns, '/audit/save', array( 'methods' => \WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'save' ), 'permission_callback' => $perm ) );
-		register_rest_route( $ns, '/audit/issues', array( 'methods' => \WP_REST_Server::READABLE, 'callback' => array( __CLASS__, 'issues' ), 'permission_callback' => $perm ) );
-		register_rest_route( $ns, '/audit/fix', array( 'methods' => \WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'fix' ), 'permission_callback' => $perm ) );
-		register_rest_route( $ns, '/audit/undo', array( 'methods' => \WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'undo' ), 'permission_callback' => $perm ) );
+		$ns   = RestApi::REST_NAMESPACE;
+		register_rest_route(
+			$ns,
+			'/audit/summary',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( __CLASS__, 'safe_summary' ),
+				'permission_callback' => $perm,
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/audit/batch',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( __CLASS__, 'safe_batch' ),
+				'permission_callback' => $perm,
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/audit/save',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( __CLASS__, 'safe_save' ),
+				'permission_callback' => $perm,
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/audit/issues',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( __CLASS__, 'safe_issues' ),
+				'permission_callback' => $perm,
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/audit/fix',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( __CLASS__, 'safe_fix' ),
+				'permission_callback' => $perm,
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/audit/undo',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( __CLASS__, 'safe_undo' ),
+				'permission_callback' => $perm,
+			)
+		);
+	}
+
+	/**
+	 * Runs a handler while swallowing anything other plugins print, so the answer stays valid JSON.
+	 *
+	 * @param string $method Handler name.
+	 * @param array  $args   Handler arguments.
+	 * @return mixed
+	 */
+	public static function __callStatic( $method, $args ) {
+		$target = substr( $method, 5 );
+		if ( 0 !== strpos( $method, 'safe_' ) || ! in_array( $target, array( 'summary', 'batch', 'save', 'issues', 'fix', 'undo' ), true ) ) {
+			return new \WP_Error( 'vsa_seo_bad_call', 'Unknown handler.', array( 'status' => 500 ) );
+		}
+		ob_start();
+		try {
+			$result = call_user_func_array( array( __CLASS__, $target ), $args );
+		} finally {
+			ob_end_clean();
+		}
+		return $result;
 	}
 
 	/**
@@ -66,9 +135,9 @@ final class AuditRest {
 		if ( $err ) {
 			return $err;
 		}
-		$ids = array_filter( array_map( 'absint', explode( ',', (string) $request->get_param( 'ids' ) ) ) );
-		$ids = array_slice( array_values( $ids ), 0, 10 );
-		$mode = 'all' === $request->get_param( 'mode' ) ? 'all' : 'unscored';
+		$ids   = array_filter( array_map( 'absint', explode( ',', (string) $request->get_param( 'ids' ) ) ) );
+		$ids   = array_slice( array_values( $ids ), 0, 10 );
+		$mode  = 'all' === $request->get_param( 'mode' ) ? 'all' : 'unscored';
 		$items = AuditService::batch( $mode, absint( $request->get_param( 'after_id' ) ), (int) ( $request->get_param( 'limit' ) ? $request->get_param( 'limit' ) : 5 ), $ids );
 		$last  = $items ? (int) end( $items )['id'] : 0;
 		return rest_ensure_response(

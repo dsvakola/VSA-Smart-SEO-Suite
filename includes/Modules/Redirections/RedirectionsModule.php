@@ -158,8 +158,8 @@ final class RedirectionsModule implements ModuleInterface {
 
 		$new_url = (string) get_permalink( $post_after );
 		// Derive old URL by cloning post_before with its previous post_name.
-		$needle  = '/' . $post_after->post_name;
-		$last    = strrpos( $new_url, $needle );
+		$needle = '/' . $post_after->post_name;
+		$last   = strrpos( $new_url, $needle );
 		if ( false === $last ) {
 			return;
 		}

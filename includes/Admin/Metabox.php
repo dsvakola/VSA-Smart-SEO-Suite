@@ -54,7 +54,7 @@ final class Metabox {
 				'normal',
 				'high',
 				array(
-					'__back_compat_meta_box'         => true,
+					'__back_compat_meta_box'             => true,
 					'__block_editor_compatible_meta_box' => true,
 				)
 			);
@@ -131,7 +131,7 @@ final class Metabox {
 			array(
 				'postId'             => $post_id,
 				'postType'           => $screen->post_type,
-				'restUrl'            => esc_url_raw( rest_url( RestApi::NAMESPACE . '/' ) ),
+				'restUrl'            => esc_url_raw( rest_url( RestApi::REST_NAMESPACE . '/' ) ),
 				'restNonce'          => wp_create_nonce( 'wp_rest' ),
 				'siteName'           => get_bloginfo( 'name' ),
 				'siteDesc'           => get_bloginfo( 'description' ),

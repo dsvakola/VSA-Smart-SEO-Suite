@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.5.1
+Stable tag: 1.5.2
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,12 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.5.2 =
+* Fix: the Auto SEO Audit "Fix" button no longer fails when another plugin prints scripts while posts are saved. Fixes now write only the changed content and keep their own undo record.
+* New: "Recently Fixed" list in the Auto SEO Audit tab with an Undo button for each post.
+* Fix: the Images Without Alt Text list drops posts that were already fixed elsewhere.
+* Code quality: passes Plugin Check (no errors or warnings), WordPress Coding Standards (PHPCS) and PHPStan level 5. Safer database queries in the image sitemap, link counter and redirects, no ini_set() calls, and no post__not_in queries.
 
 = 1.5.1 =
 * Fix: the Auto SEO Audit now works at a gentle pace (3 posts at a time with a pause), so hosting firewalls no longer block the admin after a large audit. If the host still answers with a web page instead of data, the audit pauses, retries once and then stops with a clear message; press the button again later to continue.

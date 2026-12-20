@@ -101,7 +101,7 @@ final class SitemapRenderer {
 	 *
 	 * @param string $type Sitemap type ('index', post type, taxonomy, 'news', 'video').
 	 * @param int    $page 1-based page number.
-	 * @return void
+	 * @return bool True when a sitemap was sent.
 	 */
 	public static function output_xml( $type, $page ) {
 		$cache_key = 'vsa_seo_sm_' . md5( SitemapModule::cache_version() . '|' . $type . '|' . $page );
@@ -168,7 +168,7 @@ final class SitemapRenderer {
 				continue;
 			}
 			$pages   = max( 1, (int) ceil( $published / $per_page ) );
-			$lastmod = get_lastpostmodified( 'GMT', $pt );
+			$lastmod = get_lastpostmodified( 'gmt', $pt );
 			$iso     = $lastmod ? gmdate( DATE_W3C, strtotime( $lastmod ) ) : gmdate( DATE_W3C );
 
 			for ( $p = 1; $p <= $pages; $p++ ) {
@@ -179,20 +179,24 @@ final class SitemapRenderer {
 		}
 
 		foreach ( SitemapModule::get_public_taxonomies() as $tax ) {
-			$count = (int) wp_count_terms(
+			$raw_count = wp_count_terms(
 				array(
 					'taxonomy'   => $tax,
 					'hide_empty' => true,
 				)
 			);
-			if ( $count < 1 || is_wp_error( $count ) ) {
+			if ( is_wp_error( $raw_count ) ) {
+				continue;
+			}
+			$count = (int) $raw_count;
+			if ( $count < 1 ) {
 				continue;
 			}
 			$pages = max( 1, (int) ceil( $count / $per_page ) );
 			for ( $p = 1; $p <= $pages; $p++ ) {
-				$suffix = $p > 1 ? (string) $p : '';
-				$loc    = home_url( '/' . $tax . '-sitemap' . $suffix . '.xml' );
-				$tax_last = get_lastpostmodified( 'GMT' );
+				$suffix   = $p > 1 ? (string) $p : '';
+				$loc      = home_url( '/' . $tax . '-sitemap' . $suffix . '.xml' );
+				$tax_last = get_lastpostmodified( 'gmt' );
 				$out     .= "\t<sitemap>\n\t\t<loc>" . esc_url( $loc ) . "</loc>\n\t\t<lastmod>" . esc_html( $tax_last ? gmdate( DATE_W3C, strtotime( $tax_last ) ) : gmdate( DATE_W3C ) ) . "</lastmod>\n\t</sitemap>\n";
 			}
 		}
@@ -203,7 +207,7 @@ final class SitemapRenderer {
 			$image_total = self::count_image_posts();
 			if ( $image_total > 0 ) {
 				$image_pages = max( 1, (int) ceil( $image_total / $per_page ) );
-				$image_last  = get_lastpostmodified( 'GMT' );
+				$image_last  = get_lastpostmodified( 'gmt' );
 				$image_iso   = $image_last ? gmdate( DATE_W3C, strtotime( $image_last ) ) : gmdate( DATE_W3C );
 				for ( $p = 1; $p <= $image_pages; $p++ ) {
 					$loc  = home_url( '/image-sitemap' . ( $p > 1 ? (string) $p : '' ) . '.xml' );
@@ -390,7 +394,7 @@ final class SitemapRenderer {
 			array(
 				'post_type'      => 'post',
 				'post_status'    => 'publish',
-				'posts_per_page' => 1000,
+				'posts_per_page' => 1000, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page -- Google News sitemap allows up to 1000 items.
 				'date_query'     => array( array( 'after' => '48 hours ago' ) ),
 			)
 		);
@@ -421,19 +425,13 @@ final class SitemapRenderer {
 	}
 
 	/**
-	 * SQL fragment and arguments selecting published posts that contain images.
+	 * Public post types as ',post,page,' for an INSTR() match (works on MySQL, MariaDB and SQLite).
 	 *
-	 * @return array{0:string,1:array<int,string>}
+	 * @return string
 	 */
-	private static function image_posts_sql() {
-		global $wpdb;
-		$types = SitemapModule::get_public_post_types();
-		if ( empty( $types ) ) {
-			return array( '1=0', array() );
-		}
-		$in  = implode( ',', array_fill( 0, count( $types ), '%s' ) );
-		$sql = "p.post_status = 'publish' AND p.post_password = '' AND p.post_type IN ($in) AND ( p.post_content LIKE %s OR EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pm WHERE pm.post_id = p.ID AND pm.meta_key = '_thumbnail_id' AND pm.meta_value > 0 ) )";
-		return array( $sql, array_merge( array_values( $types ), array( '%<img%' ) ) );
+	private static function image_post_types_csv() {
+		$types = array_map( 'sanitize_key', SitemapModule::get_public_post_types() );
+		return $types ? ',' . implode( ',', $types ) . ',' : '';
 	}
 
 	/**
@@ -443,9 +441,20 @@ final class SitemapRenderer {
 	 */
 	private static function count_image_posts() {
 		global $wpdb;
-		list( $where, $args ) = self::image_posts_sql();
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p WHERE $where", $args ) );
+		$types = self::image_post_types_csv();
+		if ( '' === $types ) {
+			return 0;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM %i p WHERE p.post_status = 'publish' AND p.post_password = '' AND INSTR( %s, CONCAT( ',', p.post_type, ',' ) ) > 0 AND ( p.post_content LIKE %s OR EXISTS ( SELECT 1 FROM %i pm WHERE pm.post_id = p.ID AND pm.meta_key = '_thumbnail_id' AND pm.meta_value > 0 ) )",
+				$wpdb->posts,
+				$types,
+				'%<img%',
+				$wpdb->postmeta
+			)
+		);
 	}
 
 	/**
@@ -459,11 +468,22 @@ final class SitemapRenderer {
 		$general  = Settings::get_general();
 		$per_page = max( 100, absint( $general['sitemap_items_per_page'] ) );
 		$offset   = max( 0, ( max( 1, (int) $page ) - 1 ) * $per_page );
-		list( $where, $args ) = self::image_posts_sql();
-		$args[] = $per_page;
-		$args[] = $offset;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p WHERE $where ORDER BY p.post_modified_gmt DESC, p.ID DESC LIMIT %d OFFSET %d", $args ) );
+		$types    = self::image_post_types_csv();
+		$ids      = array();
+		if ( '' !== $types ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT p.ID FROM %i p WHERE p.post_status = 'publish' AND p.post_password = '' AND INSTR( %s, CONCAT( ',', p.post_type, ',' ) ) > 0 AND ( p.post_content LIKE %s OR EXISTS ( SELECT 1 FROM %i pm WHERE pm.post_id = p.ID AND pm.meta_key = '_thumbnail_id' AND pm.meta_value > 0 ) ) ORDER BY p.post_modified_gmt DESC, p.ID DESC LIMIT %d OFFSET %d",
+					$wpdb->posts,
+					$types,
+					'%<img%',
+					$wpdb->postmeta,
+					$per_page,
+					$offset
+				)
+			);
+		}
 
 		$out  = self::xml_header();
 		$out .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' . "\n";
@@ -515,7 +535,7 @@ final class SitemapRenderer {
 			array(
 				'post_type'      => SitemapModule::get_public_post_types(),
 				'post_status'    => 'publish',
-				'posts_per_page' => 250,
+				'posts_per_page' => 250, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page -- Video sitemap batch, cached for an hour.
 				'orderby'        => 'modified',
 				'order'          => 'DESC',
 			)
@@ -583,11 +603,11 @@ final class SitemapRenderer {
 	 * @return array<int, array<string, string>>
 	 */
 	private static function extract_post_videos( \WP_Post $post ) {
-		$videos    = array();
-		$fallback  = (string) get_the_post_thumbnail_url( $post, 'full' );
-		$title     = get_the_title( $post );
-		$desc      = wp_trim_words( wp_strip_all_tags( strip_shortcodes( $post->post_content ) ), 30 );
-		$schemas   = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_SCHEMA, true ) );
+		$videos   = array();
+		$fallback = (string) get_the_post_thumbnail_url( $post, 'full' );
+		$title    = get_the_title( $post );
+		$desc     = wp_trim_words( wp_strip_all_tags( strip_shortcodes( $post->post_content ) ), 30 );
+		$schemas  = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_SCHEMA, true ) );
 
 		if ( is_array( $schemas ) ) {
 			foreach ( $schemas as $entry ) {

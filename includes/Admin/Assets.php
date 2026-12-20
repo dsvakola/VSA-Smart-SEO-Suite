@@ -74,15 +74,15 @@ final class Assets {
 			true
 		);
 
-		$integrations = Settings::get_integrations();
-		$integrations['gemini_api_key']    = Settings::mask_secret( $integrations['gemini_api_key'] );
-		$integrations['openai_api_key']    = Settings::mask_secret( $integrations['openai_api_key'] );
+		$integrations                   = Settings::get_integrations();
+		$integrations['gemini_api_key'] = Settings::mask_secret( $integrations['gemini_api_key'] );
+		$integrations['openai_api_key'] = Settings::mask_secret( $integrations['openai_api_key'] );
 
 		wp_localize_script(
 			'vsa-seo-admin-app',
 			'vsaSeoAdminData',
 			array(
-				'restUrl'      => esc_url_raw( rest_url( RestApi::NAMESPACE . '/' ) ),
+				'restUrl'      => esc_url_raw( rest_url( RestApi::REST_NAMESPACE . '/' ) ),
 				'nonce'        => wp_create_nonce( 'wp_rest' ),
 				'logoUrl'      => esc_url( VSA_SEO_URL . 'assets/images/vsa-logo.png' ),
 				'catalog'      => array_values( ModuleCatalog::get_definitions() ),

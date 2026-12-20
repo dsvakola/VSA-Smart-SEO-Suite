@@ -450,7 +450,7 @@ final class RedirectRepository {
 			}
 		} else {
 			$placeholders = implode( ',', array_fill( 0, count( $candidates ), '%s' ) );
-			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Values are spread from one array; one %s per candidate.
 			$sql = $wpdb->prepare(
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 				"SELECT * FROM %i WHERE status = %s AND match_type = %s AND source_url IN ($placeholders) ORDER BY id DESC LIMIT 1",
@@ -485,11 +485,6 @@ final class RedirectRepository {
 			return null;
 		}
 
-		// Bound regex backtracking so a pathological admin-entered pattern cannot stall the site.
-		$old_limit = ini_get( 'pcre.backtrack_limit' );
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporary, restored below.
-		ini_set( 'pcre.backtrack_limit', '100000' );
-
 		$found = null;
 		foreach ( $patterns as $rule ) {
 			if ( 'prefix' === $rule['match_type'] ) {
@@ -522,8 +517,6 @@ final class RedirectRepository {
 				}
 			}
 		}
-
-		ini_set( 'pcre.backtrack_limit', (string) $old_limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
 
 		return $found;
 	}
@@ -604,7 +597,7 @@ final class RedirectRepository {
 			if ( '' === trim( $line ) ) {
 				continue;
 			}
-			$cols = str_getcsv( $line );
+			$cols = str_getcsv( $line, ',', '"', '\\' );
 			if ( 0 === $idx && isset( $cols[0] ) && 'source_url' === strtolower( trim( $cols[0] ) ) ) {
 				continue;
 			}

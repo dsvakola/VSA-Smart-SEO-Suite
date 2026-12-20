@@ -115,29 +115,29 @@ final class Settings {
 	 */
 	public static function get_default_titles() {
 		return array(
-			'separator'              => '-',
-			'home_title'             => '%sitename% %sep% %sitedesc%',
-			'home_description'       => '%sitedesc%',
-			'post_title'             => '%title% %sep% %sitename%',
-			'post_description'       => '%excerpt%',
-			'post_noindex'           => false,
-			'page_title'             => '%title% %sep% %sitename%',
-			'page_description'       => '%excerpt%',
-			'page_noindex'           => false,
-			'category_title'         => '%category% %sep% %sitename%',
-			'category_description'   => '',
-			'category_noindex'       => false,
-			'tag_title'              => '%tag% %sep% %sitename%',
-			'tag_description'        => '',
-			'tag_noindex'            => true,
-			'author_title'           => '%author% %sep% %sitename%',
-			'author_noindex'         => true,
-			'search_title'           => '%searchphrase% %sep% %sitename%',
-			'not_found_title'        => __( 'Page Not Found', 'vsa-smart-seo-suite' ) . ' %sep% %sitename%',
-			'og_enabled'             => true,
-			'twitter_enabled'        => true,
-			'twitter_card_type'      => 'summary_large_image',
-			'default_social_image'   => '',
+			'separator'            => '-',
+			'home_title'           => '%sitename% %sep% %sitedesc%',
+			'home_description'     => '%sitedesc%',
+			'post_title'           => '%title% %sep% %sitename%',
+			'post_description'     => '%excerpt%',
+			'post_noindex'         => false,
+			'page_title'           => '%title% %sep% %sitename%',
+			'page_description'     => '%excerpt%',
+			'page_noindex'         => false,
+			'category_title'       => '%category% %sep% %sitename%',
+			'category_description' => '',
+			'category_noindex'     => false,
+			'tag_title'            => '%tag% %sep% %sitename%',
+			'tag_description'      => '',
+			'tag_noindex'          => true,
+			'author_title'         => '%author% %sep% %sitename%',
+			'author_noindex'       => true,
+			'search_title'         => '%searchphrase% %sep% %sitename%',
+			'not_found_title'      => __( 'Page Not Found', 'vsa-smart-seo-suite' ) . ' %sep% %sitename%',
+			'og_enabled'           => true,
+			'twitter_enabled'      => true,
+			'twitter_card_type'    => 'summary_large_image',
+			'default_social_image' => '',
 		);
 	}
 
@@ -148,11 +148,11 @@ final class Settings {
 	 */
 	public static function get_default_integrations() {
 		return array(
-			'ai_provider'       => 'gemini',
-			'gemini_api_key'    => '',
-			'gemini_model'      => 'gemini-3.5-flash-lite',
-			'openai_api_key'    => '',
-			'openai_model'      => 'gpt-4o-mini',
+			'ai_provider'    => 'gemini',
+			'gemini_api_key' => '',
+			'gemini_model'   => 'gemini-3.5-flash-lite',
+			'openai_api_key' => '',
+			'openai_model'   => 'gpt-4o-mini',
 		);
 	}
 

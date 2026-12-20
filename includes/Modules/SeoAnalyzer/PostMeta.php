@@ -102,14 +102,6 @@ final class PostMeta {
 	}
 
 	/**
-	 * Authorization callback for editing post SEO meta.
-	 *
-	 * @param bool   $allowed   Default allowed state.
-	 * @param string $meta_key  Meta key.
-	 * @param int    $object_id Post ID.
-	 * @return bool
-	 */
-	/**
 	 * Whether the current user may edit advanced SEO fields (robots, canonical, schema, redirect).
 	 *
 	 * @return bool
@@ -130,6 +122,14 @@ final class PostMeta {
 		update_post_meta( $post_id, $key, is_string( $value ) ? wp_slash( $value ) : $value );
 	}
 
+	/**
+	 * Authorization callback for editing post SEO meta.
+	 *
+	 * @param bool   $allowed   Default allowed state.
+	 * @param string $meta_key  Meta key.
+	 * @param int    $object_id Post ID.
+	 * @return bool
+	 */
 	public static function auth_callback( $allowed, $meta_key, $object_id ) {
 		if ( in_array( $meta_key, array( self::KEY_CANONICAL, self::KEY_ROBOTS, self::KEY_ADVANCED_ROBOTS, self::KEY_REDIRECT, self::KEY_SCHEMA ), true ) ) {
 			return current_user_can( 'edit_post', $object_id ) && self::can_edit_advanced();

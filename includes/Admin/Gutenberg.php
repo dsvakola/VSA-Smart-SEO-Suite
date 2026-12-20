@@ -114,7 +114,7 @@ final class Gutenberg {
 				'defaultSocialImage' => (string) $titles_cfg['default_social_image'],
 				'canEditAdvanced'    => \VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta::can_edit_advanced(),
 				'logoUrl'            => esc_url( VSA_SEO_URL . 'assets/images/vsa-logo.png' ),
-				'restUrl'            => esc_url_raw( rest_url( RestApi::NAMESPACE . '/' ) ),
+				'restUrl'            => esc_url_raw( rest_url( RestApi::REST_NAMESPACE . '/' ) ),
 				'restNonce'          => wp_create_nonce( 'wp_rest' ),
 			)
 		);

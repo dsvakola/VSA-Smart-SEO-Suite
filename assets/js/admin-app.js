@@ -120,11 +120,22 @@
 		return cfg.restUrl.indexOf('?') !== -1 ? cfg.restUrl + endpoint.replace('?', '&') : cfg.restUrl + endpoint;
 	}
 
+	async function readJson(res) {
+		const text = await res.text();
+		try { return JSON.parse(text); } catch (e) { /* fall through */ }
+		// Another plugin may print a script before our data: read the data that follows it.
+		const at = text.search(/[{[]/);
+		if (at > 0) {
+			try { return JSON.parse(text.slice(at)); } catch (e) { /* fall through */ }
+		}
+		throw new Error('Your server returned a web page instead of data. Another plugin or a firewall may be interfering. Please try again in a few minutes.');
+	}
+
 	async function apiGet(endpoint) {
 		const res = await fetch(restUrl(endpoint), {
 			headers: { 'X-WP-Nonce': cfg.nonce }
 		});
-		const json = await res.json();
+		const json = await readJson(res);
 		if (!res.ok) {
 			throw new Error((json && json.message) || cfg.i18n.error);
 		}
@@ -136,7 +147,7 @@
 			method: 'DELETE',
 			headers: { 'X-WP-Nonce': cfg.nonce }
 		});
-		const json = await res.json();
+		const json = await readJson(res);
 		if (!res.ok) {
 			throw new Error((json && json.message) || cfg.i18n.error);
 		}
@@ -152,7 +163,7 @@
 			},
 			body: JSON.stringify(payload)
 		});
-		const json = await res.json();
+		const json = await readJson(res);
 		if (!res.ok) {
 			throw new Error((json && json.message) || cfg.i18n.error);
 		}
@@ -1071,6 +1082,22 @@
 					iss.page < iss.pages ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page + 1; ui.loaded = false; loadAuditData(); } }, 'Next') : null
 				]) : null,
 				!state.audit.allow_alt_fix && iss.items.length ? h('p', { className: 'vsa-seo-help' }, 'To fix alt text, tick "Allow Alt Text Fixes" below and save. Until then this list is read-only.') : null
+			]));
+		}
+
+		if (iss && iss.fixed && iss.fixed.length) {
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Recently Fixed (can be undone)'),
+				h('div', { className: 'vsa-seo-table-wrap' }, [
+					h('table', { className: 'vsa-seo-table' }, [
+						h('tbody', null, iss.fixed.map(function (r) {
+							return h('tr', null, [
+								h('td', null, [h('a', { href: r.editLink, target: '_blank', rel: 'noopener noreferrer' }, r.title || '(no title)'), h('div', { className: 'vsa-seo-help' }, r.type)]),
+								h('td', { style: 'width:120px;' }, [h('button', { type: 'button', className: 'button button-small', disabled: ui.busy, onClick: function () { auditUndo(r.id); } }, 'Undo')])
+							]);
+						}))
+					])
+				])
 			]));
 		}
 

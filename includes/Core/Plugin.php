@@ -169,7 +169,7 @@ final class Plugin {
 	 * @return void
 	 */
 	private static function repair_stripped_variables() {
-		$fix = static function ( $value ) {
+		$fix    = static function ( $value ) {
 			if ( ! is_string( $value ) ) {
 				return $value;
 			}
@@ -186,7 +186,7 @@ final class Plugin {
 		foreach ( (array) $rows as $row ) {
 			$new = $fix( $row->meta_value );
 			if ( $new !== $row->meta_value ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- One-time update by primary key.
 				$wpdb->update( $wpdb->postmeta, array( 'meta_value' => $new ), array( 'meta_id' => $row->meta_id ) );
 			}
 		}

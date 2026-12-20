@@ -114,8 +114,8 @@ class RelatedPostsModule implements ModuleInterface {
 	 * @return string
 	 */
 	public function shortcode( $atts ) {
-		$cfg  = Settings::get_related();
-		$atts = shortcode_atts(
+		$cfg          = Settings::get_related();
+		$atts         = shortcode_atts(
 			array(
 				'limit' => $cfg['limit'],
 				'match' => $cfg['match_by'],
@@ -184,8 +184,7 @@ class RelatedPostsModule implements ModuleInterface {
 			array(
 				'post_type'           => $post->post_type,
 				'post_status'         => 'publish',
-				'post__not_in'        => array( $post_id ),
-				'posts_per_page'      => min( 60, $limit * 8 ),
+				'posts_per_page'      => min( 60, $limit * 8 ) + 1,
 				'orderby'             => 'date',
 				'order'               => 'DESC',
 				'no_found_rows'       => true,
@@ -197,6 +196,9 @@ class RelatedPostsModule implements ModuleInterface {
 
 		$scored = array();
 		foreach ( $candidates as $i => $cand ) {
+			if ( (int) $cand->ID === (int) $post_id ) {
+				continue;
+			}
 			$score = 0;
 			if ( $cat_ids ) {
 				$score += 2 * count( array_intersect( $cat_ids, array_map( 'intval', wp_get_post_terms( $cand->ID, 'category', array( 'fields' => 'ids' ) ) ) ) );
@@ -269,7 +271,14 @@ class RelatedPostsModule implements ModuleInterface {
 
 			$html .= '<article class="vsa-seo-related-card">';
 			if ( ! empty( $cfg['show_image'] ) ) {
-				$thumb = get_the_post_thumbnail( $p, 'medium_large', array( 'loading' => 'lazy', 'alt' => $title ) );
+				$thumb = get_the_post_thumbnail(
+					$p,
+					'medium_large',
+					array(
+						'loading' => 'lazy',
+						'alt'     => $title,
+					)
+				);
 				if ( $thumb ) {
 					$html .= '<a class="vsa-seo-related-thumb" href="' . esc_url( $url ) . '" tabindex="-1" aria-hidden="true">' . $thumb . '</a>';
 				}

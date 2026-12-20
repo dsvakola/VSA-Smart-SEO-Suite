@@ -313,16 +313,16 @@ final class ImporterModule {
 		}
 		$current = Settings::get_titles();
 		$map     = array(
-			'title_separator'       => 'separator',
-			'homepage_title'        => 'home_title',
-			'homepage_description'  => 'home_description',
-			'pt_post_title'         => 'post_title',
-			'pt_post_description'   => 'post_description',
-			'pt_page_title'         => 'page_title',
-			'pt_page_description'   => 'page_description',
-			'tax_category_title'    => 'category_title',
-			'tax_post_tag_title'    => 'tag_title',
-			'author_archive_title'  => 'author_title',
+			'title_separator'      => 'separator',
+			'homepage_title'       => 'home_title',
+			'homepage_description' => 'home_description',
+			'pt_post_title'        => 'post_title',
+			'pt_post_description'  => 'post_description',
+			'pt_page_title'        => 'page_title',
+			'pt_page_description'  => 'page_description',
+			'tax_category_title'   => 'category_title',
+			'tax_post_tag_title'   => 'tag_title',
+			'author_archive_title' => 'author_title',
 		);
 		foreach ( $map as $src => $dest ) {
 			if ( ! empty( $rm_titles[ $src ] ) ) {
@@ -400,19 +400,19 @@ final class ImporterModule {
 					if ( empty( $src['pattern'] ) ) {
 						continue;
 					}
-					$comp = isset( $src['comparison'] ) ? (string) $src['comparison'] : 'exact';
+					$comp    = isset( $src['comparison'] ) ? (string) $src['comparison'] : 'exact';
 					$pattern = (string) $src['pattern'];
 					$mt      = 'regex' === $comp ? 'regex' : ( 'start' === $comp ? 'prefix' : 'exact' );
 					if ( 'contains' === $comp || 'end' === $comp ) {
 						$mt      = 'regex';
 						$pattern = str_replace( '\\#', '#', preg_quote( $pattern, '#' ) ) . ( 'end' === $comp ? '$' : '' );
 					}
-					$res  = RedirectRepository::create(
+					$res = RedirectRepository::create(
 						array(
 							'source_url'      => $pattern,
 							'match_type'      => $mt,
 							'destination_url' => (string) $row['url_to'],
-							'status_code'     => absint( $row['header_code'] ) ?: 301,
+							'status_code'     => absint( $row['header_code'] ) > 0 ? absint( $row['header_code'] ) : 301,
 							'status'          => 'active' === $row['status'] ? 'active' : 'inactive',
 						)
 					);
@@ -439,21 +439,21 @@ final class ImporterModule {
 		return strtr(
 			$value,
 			array(
-				'%%title%%'        => '%title%',
-				'%%sep%%'          => '%sep%',
-				'%%sitename%%'     => '%sitename%',
-				'%%sitedesc%%'     => '%sitedesc%',
-				'%%excerpt%%'      => '%excerpt%',
-				'%%category%%'     => '%category%',
-				'%%tag%%'          => '%tag%',
-				'%%name%%'         => '%author%',
-				'%%page%%'         => '%page%',
+				'%%title%%'            => '%title%',
+				'%%sep%%'              => '%sep%',
+				'%%sitename%%'         => '%sitename%',
+				'%%sitedesc%%'         => '%sitedesc%',
+				'%%excerpt%%'          => '%excerpt%',
+				'%%category%%'         => '%category%',
+				'%%tag%%'              => '%tag%',
+				'%%name%%'             => '%author%',
+				'%%page%%'             => '%page%',
 				'%%primary_category%%' => '%category%',
-				'%%date%%'         => '%date%',
-				'%%modified%%'     => '%modified%',
-				'%%pagenumber%%'   => '%page%',
-				'%%searchphrase%%' => '%searchphrase%',
-				'%%currentyear%%'  => '%currentyear%',
+				'%%date%%'             => '%date%',
+				'%%modified%%'         => '%modified%',
+				'%%pagenumber%%'       => '%page%',
+				'%%searchphrase%%'     => '%searchphrase%',
+				'%%currentyear%%'      => '%currentyear%',
 			)
 		);
 	}

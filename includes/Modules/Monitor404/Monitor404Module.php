@@ -26,8 +26,20 @@ final class Monitor404Module implements ModuleInterface {
 	 * @var array<int, string>
 	 */
 	private const IGNORED_EXTENSIONS = array(
-		'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico',
-		'css', 'js', 'map', 'woff', 'woff2', 'ttf', 'eot',
+		'jpg',
+		'jpeg',
+		'png',
+		'gif',
+		'webp',
+		'svg',
+		'ico',
+		'css',
+		'js',
+		'map',
+		'woff',
+		'woff2',
+		'ttf',
+		'eot',
 	);
 
 	/**

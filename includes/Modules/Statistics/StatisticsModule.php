@@ -154,13 +154,13 @@ final class StatisticsModule implements ModuleInterface {
 	 */
 	public static function browser( $ua ) {
 		$map = array(
-			'/Edg(e|A|iOS)?\//'   => 'Edge',
-			'/OPR\/|Opera/'       => 'Opera',
-			'/SamsungBrowser/'    => 'Samsung Internet',
-			'/UCBrowser/'         => 'UC Browser',
-			'/Firefox\/|FxiOS/'   => 'Firefox',
-			'/Chrome\/|CriOS/'    => 'Chrome',
-			'/Safari\//'          => 'Safari',
+			'/Edg(e|A|iOS)?\//' => 'Edge',
+			'/OPR\/|Opera/'     => 'Opera',
+			'/SamsungBrowser/'  => 'Samsung Internet',
+			'/UCBrowser/'       => 'UC Browser',
+			'/Firefox\/|FxiOS/' => 'Firefox',
+			'/Chrome\/|CriOS/'  => 'Chrome',
+			'/Safari\//'        => 'Safari',
 		);
 		foreach ( $map as $re => $name ) {
 			if ( preg_match( $re, $ua ) ) {
@@ -178,12 +178,12 @@ final class StatisticsModule implements ModuleInterface {
 	 */
 	public static function os( $ua ) {
 		$map = array(
-			'/Windows/i'           => 'Windows',
-			'/Android/i'           => 'Android',
-			'/iPhone|iPad|iPod/i'  => 'iOS',
+			'/Windows/i'            => 'Windows',
+			'/Android/i'            => 'Android',
+			'/iPhone|iPad|iPod/i'   => 'iOS',
 			'/Mac OS X|Macintosh/i' => 'macOS',
-			'/CrOS/i'              => 'ChromeOS',
-			'/Linux/i'             => 'Linux',
+			'/CrOS/i'               => 'ChromeOS',
+			'/Linux/i'              => 'Linux',
 		);
 		foreach ( $map as $re => $name ) {
 			if ( preg_match( $re, $ua ) ) {
@@ -201,17 +201,17 @@ final class StatisticsModule implements ModuleInterface {
 	 */
 	public static function search_engine( $host ) {
 		$engines = array(
-			'/(^|\.)google\./'          => 'Google',
-			'/(^|\.)bing\.com$/'        => 'Bing',
-			'/(^|\.)yahoo\./'           => 'Yahoo',
-			'/(^|\.)duckduckgo\.com$/'  => 'DuckDuckGo',
-			'/(^|\.)yandex\./'          => 'Yandex',
-			'/(^|\.)baidu\.com$/'       => 'Baidu',
-			'/(^|\.)ecosia\.org$/'      => 'Ecosia',
+			'/(^|\.)google\./'            => 'Google',
+			'/(^|\.)bing\.com$/'          => 'Bing',
+			'/(^|\.)yahoo\./'             => 'Yahoo',
+			'/(^|\.)duckduckgo\.com$/'    => 'DuckDuckGo',
+			'/(^|\.)yandex\./'            => 'Yandex',
+			'/(^|\.)baidu\.com$/'         => 'Baidu',
+			'/(^|\.)ecosia\.org$/'        => 'Ecosia',
 			'/(^|\.)search\.brave\.com$/' => 'Brave Search',
-			'/(^|\.)startpage\.com$/'   => 'Startpage',
-			'/(^|\.)qwant\.com$/'       => 'Qwant',
-			'/(^|\.)naver\.com$/'       => 'Naver',
+			'/(^|\.)startpage\.com$/'     => 'Startpage',
+			'/(^|\.)qwant\.com$/'         => 'Qwant',
+			'/(^|\.)naver\.com$/'         => 'Naver',
 		);
 		foreach ( $engines as $re => $name ) {
 			if ( preg_match( $re, $host ) ) {

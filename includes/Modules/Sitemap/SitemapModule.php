@@ -123,11 +123,11 @@ final class SitemapModule implements ModuleInterface {
 	 * Appends sitemap index URL to WordPress virtual robots.txt.
 	 *
 	 * @param string $output Existing robots.txt output.
-	 * @param bool   $public Whether site is public.
+	 * @param bool   $is_public Whether site is public.
 	 * @return string
 	 */
-	public static function filter_robots_txt( $output, $public ) {
-		if ( ! $public ) {
+	public static function filter_robots_txt( $output, $is_public ) {
+		if ( ! $is_public ) {
 			return $output;
 		}
 		$sitemap_line = 'Sitemap: ' . home_url( '/sitemap_index.xml' );
@@ -215,7 +215,7 @@ final class SitemapModule implements ModuleInterface {
 	 * @return array<int, string>
 	 */
 	public static function get_public_post_types() {
-		$types  = get_post_types( array( 'public' => true ), 'names' );
+		$types = get_post_types( array( 'public' => true ), 'names' );
 		unset( $types['attachment'] );
 
 		$titles = Settings::get_titles();
@@ -234,7 +234,7 @@ final class SitemapModule implements ModuleInterface {
 	 * @return array<int, string>
 	 */
 	public static function get_public_taxonomies() {
-		$taxes  = get_taxonomies( array( 'public' => true ), 'names' );
+		$taxes = get_taxonomies( array( 'public' => true ), 'names' );
 		unset( $taxes['post_format'] );
 
 		$titles = Settings::get_titles();
