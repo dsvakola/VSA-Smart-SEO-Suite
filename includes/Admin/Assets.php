@@ -51,9 +51,25 @@ final class Assets {
 		);
 
 		wp_enqueue_script(
+			'vsa-seo-analyzer-core',
+			VSA_SEO_URL . 'assets/js/analyzer-core.js',
+			array(),
+			VSA_SEO_VERSION,
+			true
+		);
+
+		wp_enqueue_script(
+			'vsa-seo-audit-runner',
+			VSA_SEO_URL . 'assets/js/audit-runner.js',
+			array( 'vsa-seo-analyzer-core' ),
+			VSA_SEO_VERSION,
+			true
+		);
+
+		wp_enqueue_script(
 			'vsa-seo-admin-app',
 			VSA_SEO_URL . 'assets/js/admin-app.js',
-			array(),
+			array( 'vsa-seo-audit-runner' ),
 			VSA_SEO_VERSION,
 			true
 		);
@@ -75,6 +91,7 @@ final class Assets {
 				'titles'       => Settings::get_titles(),
 				'related'      => Settings::get_related(),
 				'stats'        => Settings::get_stats(),
+				'audit'        => Settings::get_audit(),
 				'postTypes'    => array_values( array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) ) ),
 				'integrations' => $integrations,
 				'variables'    => Variables::get_supported_tags(),

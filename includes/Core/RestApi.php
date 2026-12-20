@@ -229,6 +229,8 @@ final class RestApi {
 				'permission_callback' => array( __CLASS__, 'can_view_stats' ),
 			)
 		);
+
+		\VSA\SmartSeoSuite\Modules\AutoAudit\AuditRest::register();
 	}
 
 	/**
@@ -275,6 +277,7 @@ final class RestApi {
 				'titles'       => Settings::get_titles(),
 				'related'      => Settings::get_related(),
 				'stats'        => Settings::get_stats(),
+				'audit'        => Settings::get_audit(),
 				'integrations' => $integrations,
 			)
 		);
@@ -316,6 +319,9 @@ final class RestApi {
 				break;
 			case 'stats':
 				$saved = Settings::update_stats( $data );
+				break;
+			case 'audit':
+				$saved = Settings::update_audit( $data );
 				break;
 			case 'integrations':
 				$saved = Settings::update_integrations( $data );

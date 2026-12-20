@@ -121,6 +121,15 @@ final class AdminMenu {
 
 		add_submenu_page(
 			self::MENU_SLUG,
+			__( 'Auto SEO Audit', 'vsa-smart-seo-suite' ),
+			__( 'Auto SEO Audit', 'vsa-smart-seo-suite' ),
+			$cap,
+			self::MENU_SLUG . '&tab=audit',
+			array( __CLASS__, 'render_page' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
 			__( 'Related Posts', 'vsa-smart-seo-suite' ),
 			__( 'Related Posts', 'vsa-smart-seo-suite' ),
 			$cap,
@@ -207,7 +216,7 @@ final class AdminMenu {
 	 */
 	private static function get_allowed_tabs() {
 		if ( current_user_can( 'vsa_seo_manage_options' ) || current_user_can( 'manage_options' ) ) {
-			return array( 'dashboard', 'statistics', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
+			return array( 'dashboard', 'statistics', 'audit', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
 		}
 		$tabs = array();
 		if ( current_user_can( 'vsa_seo_manage_redirects' ) ) {
@@ -265,7 +274,7 @@ final class AdminMenu {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard';
-		$allowed    = array( 'dashboard', 'statistics', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
+		$allowed    = array( 'dashboard', 'statistics', 'audit', 'wizard', 'general', 'titles', 'related', 'sitemaps', 'redirections', 'monitor404', 'integrations', 'import', 'roles', 'credits' );
 		if ( ! in_array( $active_tab, $allowed, true ) ) {
 			$active_tab = 'dashboard';
 		}
@@ -276,6 +285,7 @@ final class AdminMenu {
 		$tabs = array(
 			'dashboard'    => __( 'Dashboard & Modules', 'vsa-smart-seo-suite' ),
 			'statistics'   => __( 'Website Statistics', 'vsa-smart-seo-suite' ),
+			'audit'        => __( 'Auto SEO Audit', 'vsa-smart-seo-suite' ),
 			'wizard'       => __( 'Setup Wizard', 'vsa-smart-seo-suite' ),
 			'general'      => __( 'General Settings', 'vsa-smart-seo-suite' ),
 			'titles'       => __( 'Titles & Meta', 'vsa-smart-seo-suite' ),

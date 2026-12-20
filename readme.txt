@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.5.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,12 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.5.0 =
+* New: Auto SEO Audit module (off by default). Scores every post and page (published and, optionally, drafts) with the same checks as the editor, so "N/A" scores in the Posts and Pages lists are filled in. Runs a few posts at a time and can be stopped and resumed.
+* New: optional "Score Automatically" setting fills N/A scores on the Posts/Pages list screen you open. It never edits content.
+* New: finds featured and embedded images without alt text. Optional, separately switched fixes (off by default) for alt text and for empty meta descriptions, with a preview before saving and Undo for each post.
+* Fix: admin screens now work with plain (non-pretty) permalinks for requests that use query parameters.
 
 = 1.4.0 =
 * New: Website Statistics module (off by default). Cookie-free page views, unique visitors, views per visitor, visits from search engines, traffic sources, referring websites, entry pages, devices, browsers, operating systems, countries (when your host or CDN provides them) and 404 trends, with Today / 7 / 30 / 90 days / 12 months ranges and comparison with the previous period.

@@ -23,6 +23,8 @@
 		stats: Object.assign({}, cfg.stats || {}),
 		statsReport: { loaded: false, loading: false, data: null, error: '' },
 		statsDays: 30,
+		audit: Object.assign({}, cfg.audit || {}),
+		auditUi: { summary: null, loading: false, running: false, stop: false, done: 0, mode: 'unscored', log: [], issues: null, issuesPage: 1, preview: null, busy: false, error: '' },
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
@@ -46,6 +48,7 @@
 		titles: JSON.stringify(state.titles),
 		related: JSON.stringify(state.related),
 		stats: JSON.stringify(state.stats),
+		audit: JSON.stringify(state.audit),
 		integrations: JSON.stringify(state.integrations),
 		roles: JSON.stringify(state.roles)
 	};
@@ -112,8 +115,13 @@
 		});
 	}
 
+	function restUrl(endpoint) {
+		// Works with pretty permalinks (/wp-json/...) and plain ones (?rest_route=...).
+		return cfg.restUrl.indexOf('?') !== -1 ? cfg.restUrl + endpoint.replace('?', '&') : cfg.restUrl + endpoint;
+	}
+
 	async function apiGet(endpoint) {
-		const res = await fetch(cfg.restUrl + endpoint, {
+		const res = await fetch(restUrl(endpoint), {
 			headers: { 'X-WP-Nonce': cfg.nonce }
 		});
 		const json = await res.json();
@@ -124,7 +132,7 @@
 	}
 
 	async function apiDelete(endpoint) {
-		const res = await fetch(cfg.restUrl + endpoint, {
+		const res = await fetch(restUrl(endpoint), {
 			method: 'DELETE',
 			headers: { 'X-WP-Nonce': cfg.nonce }
 		});
@@ -136,7 +144,7 @@
 	}
 
 	async function apiPost(endpoint, payload) {
-		const res = await fetch(cfg.restUrl + endpoint, {
+		const res = await fetch(restUrl(endpoint), {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
@@ -836,6 +844,248 @@
 					statsBars('Most Requested Missing Pages', rep.notfound, function (r) { return decodePath(r.item); }),
 					h('p', { className: 'vsa-seo-help' }, 'Fix these in the 404 Monitor or Redirections tab.')
 				]) : null
+			]));
+		}
+
+		return h('section', { className: 'vsa-seo-panel' }, [header].concat(body).concat([settingsCard]));
+	}
+
+
+	async function loadAuditData() {
+		const ui = state.auditUi;
+		if (ui.loading) { return; }
+		ui.loading = true;
+		render();
+		try {
+			ui.summary = await apiGet('audit/summary');
+			ui.issues = await apiGet('audit/issues?page=' + ui.issuesPage);
+			ui.error = '';
+		} catch (err) {
+			ui.error = err.message || cfg.i18n.error;
+		}
+		ui.loading = false;
+		ui.loaded = true;
+		render();
+	}
+
+	async function startAudit(mode) {
+		const ui = state.auditUi;
+		if (ui.running) { return; }
+		ui.running = true;
+		ui.stop = false;
+		ui.done = 0;
+		ui.mode = mode;
+		ui.log = [];
+		ui.error = '';
+		render();
+		try {
+			await window.VsaSeoAudit.run({ restUrl: cfg.restUrl, nonce: cfg.nonce }, {
+				mode: mode,
+				shouldStop: function () { return ui.stop; },
+				onItem: function (item, saved) {
+					ui.done++;
+					ui.log.unshift({ title: item.title || '(no title)', score: saved ? saved.score : 0, missing: saved ? saved.missingAlt : 0 });
+					ui.log = ui.log.slice(0, 8);
+					if (ui.done % 5 === 0) { render(); }
+				}
+			});
+		} catch (err) {
+			ui.error = err.message || cfg.i18n.error;
+		}
+		ui.running = false;
+		ui.loaded = false;
+		ui.loading = false;
+		await loadAuditData();
+		showNotice('Audit finished: ' + ui.done + ' item(s) checked.', false);
+	}
+
+	async function auditFix(ids, dryRun) {
+		const ui = state.auditUi;
+		if (ui.busy || !ids.length) { return; }
+		ui.busy = true;
+		render();
+		try {
+			const res = await apiPost('audit/fix', { ids: ids, dry_run: dryRun });
+			if (dryRun) {
+				ui.preview = res.results || [];
+			} else {
+				ui.preview = null;
+				const n = (res.results || []).reduce(function (t, r) { return t + (r.alt ? r.alt.length : 0) + (r.description ? 1 : 0); }, 0);
+				showNotice(n + ' change(s) applied. You can undo each post from the list.', false);
+				ui.loading = false;
+				await loadAuditData();
+			}
+		} catch (err) {
+			showNotice(err.message || cfg.i18n.error, true);
+		}
+		ui.busy = false;
+		render();
+	}
+
+	async function auditUndo(id) {
+		const ui = state.auditUi;
+		if (ui.busy) { return; }
+		ui.busy = true;
+		render();
+		try {
+			await apiPost('audit/undo', { id: id });
+			showNotice('Changes undone for that post.', false);
+			ui.loading = false;
+			await loadAuditData();
+		} catch (err) {
+			showNotice(err.message || cfg.i18n.error, true);
+		}
+		ui.busy = false;
+		render();
+	}
+
+	function renderAuditTab() {
+		const ui = state.auditUi;
+		const enabled = Boolean(state.modules.auto_audit);
+		const a = state.audit;
+		if (enabled && !ui.loaded && !ui.loading && !ui.running) {
+			loadAuditData();
+		}
+		const header = h('div', { className: 'vsa-seo-panel-header' }, [
+			h('div', null, [
+				h('h2', null, 'Auto SEO Audit'),
+				h('p', { className: 'vsa-seo-panel-desc' }, 'Scores every post and page with the same checks as the editor, and finds images without alt text. Scoring only reads your content. Nothing is edited unless you allow it below.')
+			])
+		]);
+
+		const typeBoxes = (cfg.postTypes || []).map(function (pt) {
+			return h('label', { style: 'font-weight:400;display:inline-flex;align-items:center;gap:6px;margin-right:14px;' }, [
+				h('input', {
+					type: 'checkbox', checked: (a.post_types || []).indexOf(pt) !== -1,
+					onChange: function (e) {
+						const set = (a.post_types || []).filter(function (x) { return x !== pt; });
+						if (e.target.checked) { set.push(pt); }
+						a.post_types = set;
+						updateSaveButtonState('audit');
+					}
+				}),
+				pt
+			]);
+		});
+
+		const settingsCard = h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
+			h('h3', null, 'Audit Settings'),
+			h('div', { className: 'vsa-seo-field' }, [
+				h('label', null, 'Module'),
+				h('div', null, [
+					h('label', { style: 'font-weight:400;display:flex;align-items:center;gap:8px;' }, [
+						h('input', {
+							type: 'checkbox', checked: enabled,
+							onChange: function (e) {
+								state.modules.auto_audit = e.target.checked;
+								ui.loaded = false;
+								saveSection('modules');
+							}
+						}),
+						enabled ? 'Auto SEO Audit is ON' : 'Auto SEO Audit is OFF (tick to switch on)'
+					])
+				])
+			]),
+			h('div', { className: 'vsa-seo-field' }, [h('label', null, 'Check These Content Types'), h('div', null, typeBoxes)]),
+			checkboxField('audit', 'include_drafts', 'Include Drafts', 'Also audit drafts, pending and scheduled items, not only published ones.'),
+			checkboxField('audit', 'auto_run', 'Score Automatically', 'When you open the Posts or Pages list, any "N/A" score shown on that screen is calculated in the background. No edits are made.'),
+			checkboxField('audit', 'allow_alt_fix', 'Allow Alt Text Fixes', 'OFF by default. When ticked, you can add missing alt text to featured and embedded images. Each change is previewed first and can be undone.'),
+			checkboxField('audit', 'allow_desc_fix', 'Allow Meta Description Fixes', 'OFF by default. When ticked, you can fill an EMPTY meta description from the excerpt or opening text. Existing descriptions are never changed.'),
+			buildActionBar('audit', function () { saveSection('audit'); })
+		]);
+
+		if (!enabled) {
+			return h('section', { className: 'vsa-seo-panel' }, [
+				header,
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Check all your posts and pages at once'),
+					h('p', null, 'Switch on the audit to fill in the "N/A" scores in your Posts list and to list images that are missing alt text. Fixing anything is a separate, optional step that you control.'),
+					h('button', { type: 'button', className: 'button button-primary', onClick: function () { state.modules.auto_audit = true; ui.loaded = false; saveSection('modules'); } }, 'Switch on Auto SEO Audit')
+				]),
+				settingsCard
+			]);
+		}
+
+		const sm = ui.summary;
+		const body = [];
+		if (ui.error) {
+			body.push(h('div', { className: 'notice notice-warning inline' }, [h('p', null, ui.error)]));
+		}
+		if (sm) {
+			body.push(h('div', { className: 'vsa-seo-stats-cards' }, [
+				statsCard('Posts and Pages', sm.total, null, '#1d4ed8', 'Included in the audit'),
+				statsCard('With a Score', sm.scored, null, '#15803d', 'Already scored'),
+				statsCard('Showing N/A', sm.unscored, null, '#b45309', 'Not scored yet'),
+				statsCard('With Missing Alt Text', sm.alt_posts, null, '#b91c1c', 'Found by the last audit')
+			]));
+		}
+
+		const pct = sm && sm.total ? Math.min(100, Math.round((ui.done / (ui.mode === 'all' ? sm.total : Math.max(1, sm.unscored + ui.done))) * 100)) : 0;
+		body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+			h('h3', null, 'Run the Audit'),
+			h('p', { className: 'vsa-seo-help' }, 'Keep this page open while it runs. Posts are checked a few at a time, so your site stays fast. You can stop at any time and continue later.'),
+			h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;' }, [
+				h('button', { type: 'button', className: 'button button-primary', disabled: ui.running, onClick: function () { startAudit('unscored'); } }, 'Audit posts showing N/A' + (sm ? ' (' + sm.unscored + ')' : '')),
+				h('button', { type: 'button', className: 'button button-secondary', disabled: ui.running, onClick: function () { startAudit('all'); } }, 'Re-score everything'),
+				ui.running ? h('button', { type: 'button', className: 'button', onClick: function () { ui.stop = true; render(); } }, ui.stop ? 'Stopping...' : 'Stop') : null
+			]),
+			ui.running ? h('div', null, [
+				h('div', { className: 'vsa-seo-audit-bar' }, [h('div', { className: 'vsa-seo-audit-bar-fill', style: 'width:' + pct + '%' })]),
+				h('p', { className: 'vsa-seo-help' }, ui.done + ' checked so far...')
+			]) : null,
+			ui.log.length ? h('ul', { className: 'vsa-seo-audit-log' }, ui.log.map(function (l) {
+				return h('li', null, l.title + ' \u2014 ' + (l.score ? l.score + ' / 100' : 'no score (empty)') + (l.missing ? ' \u00B7 ' + l.missing + ' image(s) without alt text' : ''));
+			})) : null,
+			h('p', { className: 'vsa-seo-help' }, 'Posts with no focus keyword score low because that check fails. Use Import & Export to bring over keywords from your previous SEO plugin, or set one in the editor.')
+		]));
+
+		const canFix = Boolean(state.audit.allow_alt_fix || state.audit.allow_desc_fix);
+		const iss = ui.issues;
+		if (iss) {
+			const ids = iss.items.map(function (r) { return r.id; });
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Images Without Alt Text'),
+				iss.items.length ? null : h('p', { className: 'vsa-seo-help' }, 'No problems found yet. Run the audit to check your images.'),
+				iss.items.length ? h('div', { className: 'vsa-seo-table-wrap' }, [
+					h('table', { className: 'vsa-seo-table' }, [
+						h('thead', null, [h('tr', null, [h('th', null, 'Post / Page'), h('th', { style: 'width:150px;' }, 'Missing'), h('th', { style: 'width:220px;' }, 'Action')])]),
+						h('tbody', null, iss.items.map(function (r) {
+							return h('tr', null, [
+								h('td', null, [h('a', { href: r.editLink, target: '_blank', rel: 'noopener noreferrer' }, r.title || '(no title)'), h('div', { className: 'vsa-seo-help' }, r.type + ' \u00B7 ' + r.status)]),
+								h('td', null, (r.missing ? r.missing + ' in content' : '') + (r.missing && r.featuredMissing ? ', ' : '') + (r.featuredMissing ? 'featured image' : '')),
+								h('td', null, [
+									h('button', { type: 'button', className: 'button button-small', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], true); } }, 'Preview'),
+									' ',
+									h('button', { type: 'button', className: 'button button-small button-primary', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], false); } }, 'Fix'),
+									r.canUndo ? h('button', { type: 'button', className: 'button button-small', style: 'margin-left:4px;', disabled: ui.busy, onClick: function () { auditUndo(r.id); } }, 'Undo') : null
+								])
+							]);
+						}))
+					])
+				]) : null,
+				iss.items.length ? h('div', { style: 'margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [
+					h('button', { type: 'button', className: 'button button-secondary', disabled: ui.busy || !canFix, onClick: function () { auditFix(ids, true); } }, 'Preview all on this page'),
+					h('button', { type: 'button', className: 'button button-primary', disabled: ui.busy || !canFix, onClick: function () { auditFix(ids, false); } }, 'Fix all on this page'),
+					iss.pages > 1 ? h('span', { className: 'vsa-seo-help' }, 'Page ' + iss.page + ' of ' + iss.pages) : null,
+					iss.page > 1 ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page - 1; ui.loaded = false; loadAuditData(); } }, 'Previous') : null,
+					iss.page < iss.pages ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page + 1; ui.loaded = false; loadAuditData(); } }, 'Next') : null
+				]) : null,
+				!state.audit.allow_alt_fix && iss.items.length ? h('p', { className: 'vsa-seo-help' }, 'To fix alt text, tick "Allow Alt Text Fixes" below and save. Until then this list is read-only.') : null
+			]));
+		}
+
+		if (ui.preview) {
+			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
+				h('h3', null, 'Preview of Changes (nothing saved yet)'),
+				ui.preview.length ? h('div', null, ui.preview.map(function (r) {
+					const lines = (r.alt || []).map(function (c) { return (c.where === 'featured' ? 'Featured image' : 'Image in content') + ': alt = "' + c.alt + '"'; });
+					if (r.description) { lines.push('Meta description: "' + r.description + '"'); }
+					return h('div', { style: 'margin-bottom:10px;' }, [h('strong', null, r.title || '(no title)'), lines.length ? h('ul', { className: 'vsa-seo-audit-log' }, lines.map(function (l) { return h('li', null, l); })) : h('p', { className: 'vsa-seo-help' }, 'Nothing to change.')]);
+				})) : h('p', { className: 'vsa-seo-help' }, 'Nothing to change.'),
+				h('div', { style: 'display:flex;gap:8px;' }, [
+					h('button', { type: 'button', className: 'button button-primary', disabled: ui.busy, onClick: function () { auditFix(ui.preview.map(function (r) { return r.id; }), false); } }, 'Apply these changes'),
+					h('button', { type: 'button', className: 'button', onClick: function () { ui.preview = null; render(); } }, 'Cancel')
+				])
 			]));
 		}
 
@@ -1988,6 +2238,9 @@
 				break;
 			case 'statistics':
 				view = renderStatisticsTab();
+				break;
+			case 'audit':
+				view = renderAuditTab();
 				break;
 			case 'related':
 				view = renderRelatedTab();

@@ -94,7 +94,7 @@ final class PostColumns {
 		if ( 'vsa_seo_score' === $column_name ) {
 			$score = absint( get_post_meta( $post_id, PostMeta::KEY_SCORE, true ) );
 			if ( 0 === $score ) {
-				echo '<span class="vsa-seo-col-pill is-none">' . esc_html__( 'N/A', 'vsa-smart-seo-suite' ) . '</span>';
+				echo '<span class="vsa-seo-col-pill is-none" title="' . esc_attr__( 'Not audited yet. Open the Auto SEO Audit tab to score all posts at once.', 'vsa-smart-seo-suite' ) . '">' . esc_html__( 'N/A', 'vsa-smart-seo-suite' ) . '</span>';
 				return;
 			}
 			$class = $score >= 81 ? 'is-good' : ( $score >= 51 ? 'is-ok' : 'is-poor' );

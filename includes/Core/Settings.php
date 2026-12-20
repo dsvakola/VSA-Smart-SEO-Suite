@@ -65,6 +65,7 @@ final class Settings {
 			'breadcrumbs'      => true,
 			'related_posts'    => false,
 			'statistics'       => false,
+			'auto_audit'       => false,
 			'image_seo'        => true,
 			'link_counter'     => true,
 			'content_ai'       => false,
@@ -217,6 +218,55 @@ final class Settings {
 		);
 		update_option( 'vsa_seo_stats_settings', $clean, false );
 		return self::get_stats();
+	}
+
+	/**
+	 * Default Auto SEO Audit settings. Everything that edits content is OFF until the owner opts in.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_audit() {
+		return array(
+			'auto_run'       => false,
+			'include_drafts' => true,
+			'post_types'     => array( 'post', 'page' ),
+			'allow_alt_fix'  => false,
+			'allow_desc_fix' => false,
+		);
+	}
+
+	/**
+	 * Auto SEO Audit settings merged with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_audit() {
+		$saved = get_option( 'vsa_seo_audit_settings', array() );
+		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::get_default_audit() );
+	}
+
+	/**
+	 * Saves Auto SEO Audit settings.
+	 *
+	 * @param array<string, mixed> $input Raw input.
+	 * @return array<string, mixed>
+	 */
+	public static function update_audit( array $input ) {
+		$cur   = self::get_audit();
+		$types = $cur['post_types'];
+		if ( isset( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
+			$public = array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) );
+			$types  = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), $public ) );
+		}
+		$clean = array(
+			'auto_run'       => isset( $input['auto_run'] ) ? (bool) $input['auto_run'] : $cur['auto_run'],
+			'include_drafts' => isset( $input['include_drafts'] ) ? (bool) $input['include_drafts'] : $cur['include_drafts'],
+			'post_types'     => $types,
+			'allow_alt_fix'  => isset( $input['allow_alt_fix'] ) ? (bool) $input['allow_alt_fix'] : $cur['allow_alt_fix'],
+			'allow_desc_fix' => isset( $input['allow_desc_fix'] ) ? (bool) $input['allow_desc_fix'] : $cur['allow_desc_fix'],
+		);
+		update_option( 'vsa_seo_audit_settings', $clean, false );
+		return self::get_audit();
 	}
 
 	/**

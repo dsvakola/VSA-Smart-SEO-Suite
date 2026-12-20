@@ -19,6 +19,7 @@ use VSA\SmartSeoSuite\Modules\Monitor404\Monitor404Module;
 use VSA\SmartSeoSuite\Modules\Redirections\RedirectionsModule;
 use VSA\SmartSeoSuite\Modules\RelatedPosts\RelatedPostsModule;
 use VSA\SmartSeoSuite\Modules\Schema\SchemaModule;
+use VSA\SmartSeoSuite\Modules\AutoAudit\AutoAuditModule;
 use VSA\SmartSeoSuite\Modules\Statistics\StatisticsModule;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\SeoAnalyzerModule;
 use VSA\SmartSeoSuite\Modules\Sitemap\SitemapModule;
@@ -219,6 +220,7 @@ final class Plugin {
 		$this->register_module( new BreadcrumbsModule() );
 		$this->register_module( new RelatedPostsModule() );
 		$this->register_module( new StatisticsModule() );
+		$this->register_module( new AutoAuditModule() );
 		$this->register_module( new SitemapModule() );
 		$this->register_module( new InstantIndexingModule() );
 		$this->register_module( new ImageSeoModule() );

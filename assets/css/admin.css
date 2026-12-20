@@ -645,3 +645,7 @@
 .vsa-seo-stats-bar-label,.vsa-seo-stats-bar-value{position:relative;font-size:13px}
 .vsa-seo-stats-bar-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vsa-seo-stats-bar-value{flex-shrink:0;color:#475569;font-variant-numeric:tabular-nums}
+
+.vsa-seo-audit-bar{height:10px;background:#e2e8f0;border-radius:6px;overflow:hidden;max-width:520px}
+.vsa-seo-audit-bar-fill{height:100%;background:#1d4ed8;transition:width .3s}
+.vsa-seo-audit-log{margin:8px 0 8px 18px;list-style:disc;font-size:13px;color:#334155}

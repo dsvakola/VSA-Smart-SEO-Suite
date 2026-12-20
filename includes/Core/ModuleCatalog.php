@@ -61,6 +61,14 @@ final class ModuleCatalog {
 				'ready'       => true,
 				'phase'       => 4,
 			),
+			'auto_audit'       => array(
+				'id'          => 'auto_audit',
+				'name'        => __( 'Auto SEO Audit', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Scores every post and page in one go and finds images without alt text. Optional, opt-in fixes for alt text and meta descriptions, with undo. Nothing is changed unless you allow it.', 'vsa-smart-seo-suite' ),
+				'category'    => 'tools',
+				'ready'       => true,
+				'phase'       => 4,
+			),
 			'related_posts'    => array(
 				'id'          => 'related_posts',
 				'name'        => __( 'Related Posts', 'vsa-smart-seo-suite' ),
