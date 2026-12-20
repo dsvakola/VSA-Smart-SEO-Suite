@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.5.3
+Stable tag: 1.6.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,10 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.6.0 =
+* New: Smart 404 page (Related Posts tab, off by default). A missing link shows posts that match its words as cards, filled up with the latest posts, plus a search box when the theme has none. Works with classic and block themes.
+* Change: the "Recently Fixed" list was removed from the Auto SEO Audit tab.
 
 = 1.5.3 =
 * Fix: alt text and meta descriptions built from long titles are now cut by whole characters, so titles in any script never produce an empty alt.

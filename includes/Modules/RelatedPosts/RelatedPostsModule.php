@@ -75,6 +75,7 @@ class RelatedPostsModule implements ModuleInterface {
 		add_action( 'save_post', array( __CLASS__, 'flush_cache' ) );
 		add_action( 'deleted_post', array( __CLASS__, 'flush_cache' ) );
 		add_action( 'set_object_terms', array( __CLASS__, 'flush_cache' ) );
+		( new NotFoundPage( $this ) )->boot();
 	}
 
 	/**
@@ -250,16 +251,29 @@ class RelatedPostsModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function build_html( $post_id, array $cfg ) {
-		$posts = self::find_related( $post_id, $cfg );
+		return $this->cards_html( self::find_related( $post_id, $cfg ), $cfg, (string) $cfg['heading'], 'vsa-seo-related' );
+	}
+
+	/**
+	 * Renders a card grid for the given posts.
+	 *
+	 * @param \WP_Post[]           $posts   Posts to show.
+	 * @param array<string, mixed> $cfg     Related settings.
+	 * @param string               $heading Heading text ('' hides it).
+	 * @param string               $classes Extra section classes.
+	 * @return string
+	 */
+	public function cards_html( array $posts, array $cfg, $heading, $classes = 'vsa-seo-related' ) {
 		if ( empty( $posts ) ) {
 			return '';
 		}
 		$cols  = max( 1, min( 4, absint( $cfg['columns'] ) ) );
 		$words = max( 10, min( 120, absint( $cfg['excerpt_words'] ) ) );
+		$label = '' !== trim( $heading ) ? $heading : __( 'Related Posts', 'vsa-smart-seo-suite' );
 
-		$html = '<section class="vsa-seo-related" aria-label="' . esc_attr( $cfg['heading'] ) . '">';
-		if ( '' !== trim( (string) $cfg['heading'] ) ) {
-			$html .= '<h2 class="vsa-seo-related-heading">' . esc_html( $cfg['heading'] ) . '</h2>';
+		$html = '<section class="' . esc_attr( $classes ) . '" aria-label="' . esc_attr( $label ) . '">';
+		if ( '' !== trim( $heading ) ) {
+			$html .= '<h2 class="vsa-seo-related-heading">' . esc_html( $heading ) . '</h2>';
 		}
 		$html .= '<div class="vsa-seo-related-grid" style="--vsa-rel-cols:' . (int) $cols . '">';
 

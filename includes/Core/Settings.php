@@ -285,6 +285,10 @@ final class Settings {
 			'button_label'  => __( 'Read More', 'vsa-smart-seo-suite' ),
 			'show_image'    => true,
 			'post_types'    => array( 'post' ),
+			'smart_404'     => false,
+			'heading_404'   => __( 'You might be looking for these', 'vsa-smart-seo-suite' ),
+			'limit_404'     => 6,
+			'search_404'    => true,
 		);
 	}
 
@@ -324,6 +328,10 @@ final class Settings {
 			'button_label'  => isset( $input['button_label'] ) ? sanitize_text_field( (string) $input['button_label'] ) : $cur['button_label'],
 			'show_image'    => isset( $input['show_image'] ) ? (bool) $input['show_image'] : $cur['show_image'],
 			'post_types'    => $types ? $types : array( 'post' ),
+			'smart_404'     => isset( $input['smart_404'] ) ? (bool) $input['smart_404'] : (bool) $cur['smart_404'],
+			'heading_404'   => isset( $input['heading_404'] ) ? sanitize_text_field( (string) $input['heading_404'] ) : $cur['heading_404'],
+			'limit_404'     => isset( $input['limit_404'] ) ? max( 1, min( 12, absint( $input['limit_404'] ) ) ) : $cur['limit_404'],
+			'search_404'    => isset( $input['search_404'] ) ? (bool) $input['search_404'] : (bool) $cur['search_404'],
 		);
 		if ( '' === $clean['button_label'] ) {
 			$clean['button_label'] = __( 'Read More', 'vsa-smart-seo-suite' );

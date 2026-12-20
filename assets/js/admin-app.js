@@ -1096,22 +1096,6 @@
 			]));
 		}
 
-		if (iss && iss.fixed && iss.fixed.length) {
-			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-				h('h3', null, 'Recently Fixed (can be undone)'),
-				h('div', { className: 'vsa-seo-table-wrap' }, [
-					h('table', { className: 'vsa-seo-table' }, [
-						h('tbody', null, iss.fixed.map(function (r) {
-							return h('tr', null, [
-								h('td', null, [h('a', { href: r.editLink, target: '_blank', rel: 'noopener noreferrer' }, r.title || '(no title)'), h('div', { className: 'vsa-seo-help' }, r.type)]),
-								h('td', { style: 'width:120px;' }, [h('button', { type: 'button', className: 'button button-small', disabled: ui.busy, onClick: function () { auditUndo(r.id); } }, 'Undo')])
-							]);
-						}))
-					])
-				])
-			]));
-		}
-
 		if (ui.preview) {
 			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
 				h('h3', null, 'Preview of Changes (nothing saved yet)'),
@@ -1217,6 +1201,14 @@
 					numberRow('excerpt_words', 'Excerpt Length (words)', 10, 120),
 					textField('related', 'button_label', 'Button Label'),
 					checkboxField('related', 'show_image', 'Featured Image', 'Show the post image at the top of each card.')
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Smart 404 Page'),
+					h('p', { className: 'vsa-seo-help' }, 'When a visitor opens a link that does not exist, show posts that match the words in that link as cards, filled up with your latest posts. Your theme\'s own 404 message stays. Needs the Related Posts module ON.'),
+					checkboxField('related', 'smart_404', 'Suggest Posts on 404', 'Show matching posts as cards on the "Page not found" page.'),
+					textField('related', 'heading_404', 'Heading', 'Leave empty to hide the heading.'),
+					numberRow('limit_404', 'Number of Posts', 1, 12),
+					checkboxField('related', 'search_404', 'Search Box', 'Add a search box above the cards when your theme\'s 404 page has none.')
 				])
 			]),
 			buildActionBar('related', function () { saveSection('related'); })

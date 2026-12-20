@@ -356,30 +356,8 @@ final class AuditService {
 				'editLink'        => get_edit_post_link( $post->ID, 'raw' ),
 			);
 		}
-		$fixed = array();
-		$fq    = new \WP_Query(
-			array_merge(
-				self::base_args(),
-				array(
-					'posts_per_page' => 20,
-					'orderby'        => 'modified',
-					'order'          => 'DESC',
-					'no_found_rows'  => true,
-					'meta_key'       => self::META_UNDO, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-				)
-			)
-		);
-		foreach ( $fq->posts as $post ) {
-			$fixed[] = array(
-				'id'       => (int) $post->ID,
-				'title'    => self::plain_title( $post ),
-				'type'     => $post->post_type,
-				'editLink' => get_edit_post_link( $post->ID, 'raw' ),
-			);
-		}
 		return array(
 			'items' => $items,
-			'fixed' => $fixed,
 			'total' => (int) $q->found_posts,
 			'pages' => (int) $q->max_num_pages,
 			'page'  => max( 1, $page ),
