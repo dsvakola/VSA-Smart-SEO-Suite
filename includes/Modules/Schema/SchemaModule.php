@@ -8,6 +8,7 @@
 namespace VSA\SmartSeoSuite\Modules\Schema;
 
 use VSA\SmartSeoSuite\Core\ModuleInterface;
+use VSA\SmartSeoSuite\Modules\Breadcrumbs\BreadcrumbsModule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -69,6 +70,7 @@ final class SchemaModule implements ModuleInterface {
 	public function boot() {
 		add_action( 'wp_head', array( $this, 'render_schema_graph' ), 5 );
 		add_filter( 'woocommerce_structured_data_product', array( $this, 'suppress_duplicate_wc_product' ), 99 );
+		add_filter( 'woocommerce_structured_data_breadcrumblist', array( $this, 'suppress_duplicate_wc_breadcrumb' ), 99 );
 	}
 
 	/**
@@ -79,6 +81,19 @@ final class SchemaModule implements ModuleInterface {
 	 */
 	public function suppress_duplicate_wc_product( $markup ) {
 		if ( is_singular( 'product' ) ) {
+			return array();
+		}
+		return $markup;
+	}
+
+	/**
+	 * Prevents duplicate WooCommerce BreadcrumbList schema when the graph already holds one.
+	 *
+	 * @param array<string, mixed> $markup Existing WC schema markup.
+	 * @return array<string, mixed>
+	 */
+	public function suppress_duplicate_wc_breadcrumb( $markup ) {
+		if ( ! is_front_page() && count( BreadcrumbsModule::get_trail() ) > 1 ) {
 			return array();
 		}
 		return $markup;

@@ -36,6 +36,7 @@ foreach ( wp_roles()->role_names as $vsa_seo_role_slug => $vsa_seo_role_name ) {
 // Remove cached transients.
 delete_transient( 'vsa_seo_active_pattern_redirects' );
 delete_transient( 'vsa_seo_active_exact_redirects' );
+delete_transient( 'vsa_seo_indexnow_key_url' );
 
 // Delete plugin options.
 $vsa_seo_options = array(

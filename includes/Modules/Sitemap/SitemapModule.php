@@ -87,6 +87,7 @@ final class SitemapModule implements ModuleInterface {
 		add_action( 'created_term', array( __CLASS__, 'clear_cache' ) );
 		add_action( 'edited_term', array( __CLASS__, 'clear_cache' ) );
 		add_action( 'delete_term', array( __CLASS__, 'clear_cache' ) );
+		add_action( 'update_option_' . Settings::OPTION_TITLES, array( __CLASS__, 'clear_cache' ) );
 	}
 
 	/**

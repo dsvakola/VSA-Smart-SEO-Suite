@@ -155,7 +155,7 @@ final class TitlesMetaModule implements ModuleInterface {
 				$default_noindex = ( 'post' === $post->post_type && ! empty( $titles_cfg['post_noindex'] ) )
 					|| ( 'page' === $post->post_type && ! empty( $titles_cfg['page_noindex'] ) );
 
-				if ( ! empty( $post_rob['noindex'] ) || ( $default_noindex && ! $has_post_choice ) ) {
+				if ( ! empty( $post_rob['noindex'] ) || ( $default_noindex && ! $has_post_choice ) || UtilityPages::is_noindex( $post->ID ) ) {
 					$robots['noindex'] = true;
 					unset( $robots['index'] );
 				} else {
@@ -178,10 +178,11 @@ final class TitlesMetaModule implements ModuleInterface {
 				}
 
 				if ( ! empty( $adv_rob['max_snippet_enabled'] ) ) {
-					$robots['max-snippet'] = (int) $adv_rob['max_snippet_val'];
+					// Core prints "name:value" only for strings; an integer would print the bare name.
+					$robots['max-snippet'] = (string) (int) $adv_rob['max_snippet_val'];
 				}
 				if ( ! empty( $adv_rob['max_video_preview_enabled'] ) ) {
-					$robots['max-video-preview'] = (int) $adv_rob['max_video_preview_val'];
+					$robots['max-video-preview'] = (string) (int) $adv_rob['max_video_preview_val'];
 				}
 				if ( ! empty( $adv_rob['max_image_preview_enabled'] ) ) {
 					$robots['max-image-preview'] = $adv_rob['max_image_preview_val'];
@@ -314,8 +315,8 @@ final class TitlesMetaModule implements ModuleInterface {
 		if ( $blog_page_id ) {
 			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_TITLE, true );
 			$blog   = get_post( $blog_page_id );
-			if ( '' !== $custom && $blog instanceof \WP_Post ) {
-				return Variables::replace( $custom, array( 'post' => $blog ) );
+			if ( $blog instanceof \WP_Post ) {
+				return Variables::replace( '' !== $custom ? $custom : (string) $cfg['page_title'], array( 'post' => $blog ) );
 			}
 		}
 
@@ -381,8 +382,18 @@ final class TitlesMetaModule implements ModuleInterface {
 		if ( $blog_page_id ) {
 			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_DESCRIPTION, true );
 			$blog   = get_post( $blog_page_id );
-			if ( '' !== $custom && $blog instanceof \WP_Post ) {
-				return Variables::replace( $custom, array( 'post' => $blog ) );
+			if ( $blog instanceof \WP_Post ) {
+				$text = trim( Variables::replace( '' !== $custom ? $custom : (string) $cfg['page_description'], array( 'post' => $blog ) ) );
+				if ( '' !== $text ) {
+					return $text;
+				}
+				// The posts page usually has no content of its own.
+				return sprintf(
+					/* translators: 1: posts page title, 2: site name. */
+					__( '%1$s: the latest articles and updates from %2$s.', 'vsa-smart-seo-suite' ),
+					wp_strip_all_tags( get_the_title( $blog ) ),
+					get_bloginfo( 'name' )
+				);
 			}
 		}
 

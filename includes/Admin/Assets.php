@@ -97,6 +97,7 @@ final class Assets {
 				'variables'    => Variables::get_supported_tags(),
 				'capabilities' => Capabilities::get_all_capabilities(),
 				'roles'        => Capabilities::get_role_matrix(),
+				'homeUrl'      => esc_url_raw( home_url( '/' ) ),
 				'sitemapIndex' => esc_url( home_url( '/sitemap_index.xml' ) ),
 				'newsSitemap'  => esc_url( home_url( '/news-sitemap.xml' ) ),
 				'videoSitemap' => esc_url( home_url( '/video-sitemap.xml' ) ),

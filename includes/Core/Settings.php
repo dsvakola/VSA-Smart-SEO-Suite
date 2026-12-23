@@ -124,6 +124,7 @@ final class Settings {
 			'page_title'           => '%title% %sep% %sitename%',
 			'page_description'     => '%excerpt%',
 			'page_noindex'         => false,
+			'utility_noindex'      => true,
 			'category_title'       => '%category% %sep% %sitename%',
 			'category_description' => '',
 			'category_noindex'     => false,
@@ -542,6 +543,7 @@ final class Settings {
 		$bool_fields = array(
 			'post_noindex',
 			'page_noindex',
+			'utility_noindex',
 			'category_noindex',
 			'tag_noindex',
 			'author_noindex',

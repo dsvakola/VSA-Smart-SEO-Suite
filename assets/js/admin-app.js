@@ -28,6 +28,8 @@
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
+		indexnowCheckedKey: '',
+		indexnowBlockedKey: '',
 		indexnowLog: Array.isArray(cfg.indexnowLog) ? cfg.indexnowLog : [],
 		indexnowUrls: '',
 		redirectsData: { items: [], total: 0, page: 1, pages: 1, loaded: false, search: '' },
@@ -583,7 +585,8 @@
 					checkboxField('titles', 'post_noindex', 'Noindex Posts by Default', 'Discourage search engines from indexing Posts globally (not recommended).'),
 					templateField('page_title', 'Single Page Title', false),
 					templateField('page_description', 'Single Page Meta Description', true),
-					checkboxField('titles', 'page_noindex', 'Noindex Pages by Default', 'Discourage search engines from indexing Pages globally.')
+					checkboxField('titles', 'page_noindex', 'Noindex Pages by Default', 'Discourage search engines from indexing Pages globally.'),
+					checkboxField('titles', 'utility_noindex', 'Noindex Cart, Checkout, Account & Thank-You Pages', 'Keeps WooCommerce cart, checkout and account pages, and pages whose slug starts with "thanks" or "thank-you", out of search results and sitemaps.')
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
 					h('h3', null, 'Taxonomies, Archives & Social Cards'),
@@ -1216,7 +1219,24 @@
 	}
 
 	function renderSitemapsTab() {
-		const keyLoc = window.location.origin + '/' + state.indexnowKey + '.txt';
+		const keyTxt = (cfg.homeUrl || window.location.origin + '/') + state.indexnowKey + '.txt';
+		const keyLoc = state.indexnowBlockedKey === state.indexnowKey
+			? cfg.homeUrl + '?vsa_seo_indexnow_key=' + state.indexnowKey
+			: keyTxt;
+		if (state.indexnowKey && state.indexnowCheckedKey !== state.indexnowKey) {
+			// Some hosts answer missing .txt files themselves, so link to the address that works.
+			const checkedKey = state.indexnowKey;
+			state.indexnowCheckedKey = checkedKey;
+			fetch(keyTxt, { credentials: 'omit', cache: 'no-store' })
+				.then(function (res) { return res.text(); })
+				.catch(function () { return ''; })
+				.then(function (text) {
+					if (text.trim() !== checkedKey) {
+						state.indexnowBlockedKey = checkedKey;
+						render();
+					}
+				});
+		}
 		const logRows = state.indexnowLog.length
 			? state.indexnowLog.map(function (entry) {
 				return h('tr', null, [

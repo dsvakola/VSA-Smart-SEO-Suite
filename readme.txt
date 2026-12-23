@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.0
+Stable tag: 1.6.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,16 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.6.1 =
+* Fix: the video and news sitemaps are always valid XML. Descriptions with "..." no longer break them.
+* Fix: the robots tag prints the values of max-snippet and max-video-preview.
+* Fix: the posts page (Blog) has its own title and description instead of repeating those of the homepage.
+* Fix: category, tag and other archive URLs in schema match the canonical URL.
+* Fix: WooCommerce no longer adds extra copies of the breadcrumb schema.
+* Fix: IndexNow uses another key address when the host blocks the .txt key file.
+* New: sitemaps open as a page with clickable links in every browser, including Chrome 158 and later. Search engines still receive XML.
+* New: cart, checkout, account and thank-you pages are set to noindex and left out of the sitemaps (Titles & Meta tab, on by default).
 
 = 1.6.0 =
 * New: Smart 404 page (Related Posts tab, off by default). A missing link shows posts that match its words as cards, filled up with the latest posts, plus a search box when the theme has none. Works with classic and block themes.

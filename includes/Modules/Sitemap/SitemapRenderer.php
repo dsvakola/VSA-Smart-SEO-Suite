@@ -9,6 +9,7 @@ namespace VSA\SmartSeoSuite\Modules\Sitemap;
 
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
+use VSA\SmartSeoSuite\Modules\TitlesMeta\UtilityPages;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -104,7 +105,7 @@ final class SitemapRenderer {
 	 * @return bool True when a sitemap was sent.
 	 */
 	public static function output_xml( $type, $page ) {
-		$cache_key = 'vsa_seo_sm_' . md5( SitemapModule::cache_version() . '|' . $type . '|' . $page );
+		$cache_key = 'vsa_seo_sm_' . md5( VSA_SEO_VERSION . '|' . SitemapModule::cache_version() . '|' . $type . '|' . $page );
 		$xml       = get_transient( $cache_key );
 
 		if ( false === $xml ) {
@@ -129,14 +130,153 @@ final class SitemapRenderer {
 			set_transient( $cache_key, $xml, HOUR_IN_SECONDS );
 		}
 
+		$raw_view = self::is_raw_view();
+		if ( ! $raw_view && self::is_browser_page_view() ) {
+			$html = self::build_html_view( $xml, $type );
+			if ( '' !== $html ) {
+				if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+					define( 'DONOTCACHEPAGE', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Constant shared by page cache plugins.
+				}
+				if ( ! headers_sent() ) {
+					status_header( 200 );
+					// Never stored by any cache, so a crawler can only ever receive the XML version.
+					header( 'Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0' );
+					header( 'Vary: Sec-Fetch-Dest', false );
+					header( 'Content-Type: text/html; charset=UTF-8' );
+					header( 'X-Robots-Tag: noindex, follow', true );
+				}
+				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped inside build_html_view().
+				echo $html;
+				return true;
+			}
+		}
+		if ( $raw_view ) {
+			// Chrome 158+ shows a warning bar for XSL stylesheets it no longer supports.
+			$xml = (string) preg_replace( '/<\?xml-stylesheet[^>]*\?>\s*/', '', $xml, 1 );
+		}
+
 		if ( ! headers_sent() ) {
 			status_header( 200 );
+			header( 'Vary: Sec-Fetch-Dest', false );
 			header( 'Content-Type: application/xml; charset=UTF-8' );
 			header( 'X-Robots-Tag: noindex, follow', true );
 		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Properly XML-escaped inside builder methods.
 		echo $xml;
 		return true;
+	}
+
+	/**
+	 * Whether the raw XML was explicitly requested (?raw=1).
+	 *
+	 * @return bool
+	 */
+	private static function is_raw_view() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only display switch on a public URL.
+		return isset( $_GET['raw'] );
+	}
+
+	/**
+	 * Whether a person opened the sitemap in a browser tab.
+	 *
+	 * Browsers send "Sec-Fetch-Dest: document" for page views. Sitemap fetchers do not, and they always get XML.
+	 *
+	 * @return bool
+	 */
+	private static function is_browser_page_view() {
+		$dest  = isset( $_SERVER['HTTP_SEC_FETCH_DEST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SEC_FETCH_DEST'] ) ) : '';
+		$agent = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
+		return 'document' === $dest && ! preg_match( '/bot|crawl|spider|slurp|google|bing|yandex|baidu/i', $agent );
+	}
+
+	/**
+	 * Builds a readable page with clickable links from sitemap XML, for people using a browser.
+	 *
+	 * @param string $xml  Sitemap XML.
+	 * @param string $type Sitemap type.
+	 * @return string HTML, or '' when the XML cannot be read.
+	 */
+	private static function build_html_view( $xml, $type ) {
+		if ( ! class_exists( 'DOMDocument' ) ) {
+			return '';
+		}
+		$dom      = new \DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$loaded   = $dom->loadXML( $xml, LIBXML_NONET );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		if ( ! $loaded ) {
+			return '';
+		}
+
+		$ns       = 'http://www.sitemaps.org/schemas/sitemap/0.9';
+		$is_index = 'index' === $type;
+		$media    = array(
+			'image' => array( 'http://www.google.com/schemas/sitemap-image/1.1', 'image', __( 'Images', 'vsa-smart-seo-suite' ) ),
+			'video' => array( 'http://www.google.com/schemas/sitemap-video/1.1', 'video', __( 'Videos', 'vsa-smart-seo-suite' ) ),
+		);
+		$columns  = array();
+		foreach ( $media as $key => $def ) {
+			if ( $dom->getElementsByTagNameNS( $def[0], $def[1] )->length > 0 ) {
+				$columns[ $key ] = $def;
+			}
+		}
+		$items    = $dom->getElementsByTagNameNS( $ns, $is_index ? 'sitemap' : 'url' );
+		$has_date = $dom->getElementsByTagNameNS( $ns, 'lastmod' )->length > 0;
+
+		$rows = '';
+		foreach ( $items as $item ) {
+			$loc_node = $item->getElementsByTagNameNS( $ns, 'loc' )->item( 0 );
+			$mod_node = $item->getElementsByTagNameNS( $ns, 'lastmod' )->item( 0 );
+			$loc      = $loc_node ? trim( $loc_node->textContent ) : ''; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
+			$time     = $mod_node ? strtotime( trim( $mod_node->textContent ) ) : false; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
+			$rows    .= '<tr><td><a href="' . esc_url( $loc ) . '">' . esc_html( $loc ) . '</a></td>';
+			foreach ( $columns as $def ) {
+				$rows .= '<td>' . esc_html( (string) $item->getElementsByTagNameNS( $def[0], $def[1] )->length ) . '</td>';
+			}
+			if ( $has_date ) {
+				$rows .= '<td>' . esc_html( $time ? (string) wp_date( 'Y-m-d H:i', $time ) : '' ) . '</td>';
+			}
+			$rows .= "</tr>\n";
+		}
+
+		$head = '<th>' . esc_html( $is_index ? __( 'Sitemap', 'vsa-smart-seo-suite' ) : __( 'URL', 'vsa-smart-seo-suite' ) ) . '</th>';
+		foreach ( $columns as $def ) {
+			$head .= '<th>' . esc_html( $def[2] ) . '</th>';
+		}
+		if ( $has_date ) {
+			$head .= '<th>' . esc_html__( 'Last Modified', 'vsa-smart-seo-suite' ) . '</th>';
+		}
+
+		/* translators: %d: number of links listed. */
+		$count = sprintf( _n( '%d link', '%d links', $items->length, 'vsa-smart-seo-suite' ), $items->length );
+		$nav   = '<a href="?raw=1">' . esc_html__( 'View raw XML', 'vsa-smart-seo-suite' ) . '</a>';
+		if ( ! $is_index ) {
+			$nav = '<a href="' . esc_url( home_url( '/sitemap_index.xml' ) ) . '">' . esc_html__( 'Sitemap index', 'vsa-smart-seo-suite' ) . '</a> &#183; ' . $nav;
+		}
+
+		return '<!DOCTYPE html><html lang="' . esc_attr( get_bloginfo( 'language' ) ) . '"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>'
+			. '<title>' . esc_html__( 'XML Sitemap', 'vsa-smart-seo-suite' ) . ' - ' . esc_html( get_bloginfo( 'name' ) ) . '</title><style>'
+			. 'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1e293b;background:#f8fafc;margin:0;padding:24px}'
+			. '.wrap{max-width:1020px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:24px;box-sizing:border-box}'
+			. 'h1{margin:0 0 6px;font-size:20px;color:#0f172a}p{margin:0 0 18px;font-size:13px;color:#64748b}table{width:100%;border-collapse:collapse;font-size:13px}'
+			. 'th,td{padding:10px 12px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}th{background:#f1f5f9;color:#0f172a}'
+			. 'td:first-child{overflow-wrap:anywhere}td:not(:first-child),th{white-space:nowrap}a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}'
+			. '@media(max-width:600px){body{padding:8px}.wrap{padding:14px}th,td{padding:8px 6px}td:not(:first-child),th{white-space:normal}}'
+			. '</style></head><body><div class="wrap"><h1>' . esc_html( get_bloginfo( 'name' ) ) . ' - ' . esc_html__( 'XML Sitemap', 'vsa-smart-seo-suite' ) . '</h1>'
+			. '<p>' . esc_html( $count ) . ' &#183; ' . $nav . '</p><table><thead><tr>' . $head . "</tr></thead><tbody>\n" . $rows . '</tbody></table></div></body></html>';
+	}
+
+	/**
+	 * Escapes text for XML. HTML entities such as &hellip; are not defined in XML, so they become real characters first.
+	 *
+	 * @param string $text Text that may hold HTML entities.
+	 * @return string
+	 */
+	private static function xml_text( $text ) {
+		$text = html_entity_decode( wp_check_invalid_utf8( (string) $text, true ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = (string) preg_replace( '/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $text );
+		return htmlspecialchars( $text, ENT_QUOTES | ENT_XML1, 'UTF-8' );
 	}
 
 	/**
@@ -248,6 +388,9 @@ final class SitemapRenderer {
 	private static function is_post_noindex( $post_id ) {
 		$robots = PostMeta::decode_input( get_post_meta( $post_id, PostMeta::KEY_ROBOTS, true ) );
 		if ( ! empty( $robots['noindex'] ) ) {
+			return true;
+		}
+		if ( UtilityPages::is_noindex( $post_id ) ) {
 			return true;
 		}
 
@@ -412,11 +555,11 @@ final class SitemapRenderer {
 			$out .= "\t<url>\n\t\t<loc>" . esc_url( get_permalink( $post ) ) . "</loc>\n";
 			$out .= "\t\t<news:news>\n";
 			$out .= "\t\t\t<news:publication>\n";
-			$out .= "\t\t\t\t<news:name>" . esc_html( $site ) . "</news:name>\n";
+			$out .= "\t\t\t\t<news:name>" . self::xml_text( $site ) . "</news:name>\n";
 			$out .= "\t\t\t\t<news:language>" . esc_html( $lang ? $lang : 'en' ) . "</news:language>\n";
 			$out .= "\t\t\t</news:publication>\n";
 			$out .= "\t\t\t<news:publication_date>" . esc_html( get_the_date( DATE_W3C, $post ) ) . "</news:publication_date>\n";
-			$out .= "\t\t\t<news:title>" . esc_html( get_the_title( $post ) ) . "</news:title>\n";
+			$out .= "\t\t\t<news:title>" . self::xml_text( get_the_title( $post ) ) . "</news:title>\n";
 			$out .= "\t\t</news:news>\n\t</url>\n";
 		}
 
@@ -556,8 +699,8 @@ final class SitemapRenderer {
 			foreach ( $videos as $vid ) {
 				$out .= "\t\t<video:video>\n";
 				$out .= "\t\t\t<video:thumbnail_loc>" . esc_url( $vid['thumb'] ) . "</video:thumbnail_loc>\n";
-				$out .= "\t\t\t<video:title>" . esc_html( $vid['title'] ) . "</video:title>\n";
-				$out .= "\t\t\t<video:description>" . esc_html( $vid['desc'] ) . "</video:description>\n";
+				$out .= "\t\t\t<video:title>" . self::xml_text( $vid['title'] ) . "</video:title>\n";
+				$out .= "\t\t\t<video:description>" . self::xml_text( $vid['desc'] ) . "</video:description>\n";
 				if ( '' !== $vid['player'] ) {
 					$out .= "\t\t\t<video:player_loc>" . esc_url( $vid['player'] ) . "</video:player_loc>\n";
 				}

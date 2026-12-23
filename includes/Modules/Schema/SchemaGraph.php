@@ -696,7 +696,24 @@ final class SchemaGraph {
 		if ( is_front_page() ) {
 			return trailingslashit( home_url( '/' ) );
 		}
+		if ( is_search() ) {
+			return get_search_link();
+		}
+		$is_paged = absint( get_query_var( 'paged' ) ) > 1;
+		if ( ! $is_paged && ( is_category() || is_tag() || is_tax() ) ) {
+			$link = get_term_link( get_queried_object() );
+			if ( ! is_wp_error( $link ) ) {
+				return $link;
+			}
+		}
+		if ( ! $is_paged && is_home() ) {
+			$blog_page_id = (int) get_option( 'page_for_posts' );
+			if ( $blog_page_id ) {
+				return (string) get_permalink( $blog_page_id );
+			}
+		}
+		// Same trailing slash rule as the canonical URL, so both name one address.
 		global $wp;
-		return home_url( add_query_arg( array(), isset( $wp->request ) ? $wp->request : '' ) );
+		return home_url( user_trailingslashit( '/' . ( isset( $wp->request ) ? $wp->request : '' ) ) );
 	}
 }

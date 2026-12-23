@@ -10,6 +10,7 @@ namespace VSA\SmartSeoSuite\Modules\InstantIndexing;
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
+use VSA\SmartSeoSuite\Modules\TitlesMeta\UtilityPages;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -27,6 +28,11 @@ final class InstantIndexingModule implements ModuleInterface {
 	 * Option storing the key whose rewrite rule has been flushed.
 	 */
 	public const OPTION_REWRITE_KEY = 'vsa_seo_indexnow_rewrite_key';
+
+	/**
+	 * Transient holding the key address that was checked to work.
+	 */
+	public const TRANSIENT_KEY_URL = 'vsa_seo_indexnow_key_url';
 
 	/**
 	 * Cron hook used to ping IndexNow without blocking the editor request.
@@ -167,6 +173,48 @@ final class InstantIndexingModule implements ModuleInterface {
 	}
 
 	/**
+	 * Key address that needs no .txt rewrite. It sits at the site root, so it covers every URL of the site.
+	 *
+	 * @param string $key IndexNow key.
+	 * @return string
+	 */
+	public static function get_fallback_key_url( $key ) {
+		return add_query_arg( 'vsa_seo_indexnow_key', $key, home_url( '/' ) );
+	}
+
+	/**
+	 * Returns a key address that really answers with the key.
+	 *
+	 * Some hosts answer missing .txt files themselves, so WordPress never sees the request for {key}.txt.
+	 *
+	 * @param string $key IndexNow key.
+	 * @return string
+	 */
+	public static function get_key_location( $key ) {
+		$txt_url = home_url( '/' . $key . '.txt' );
+		$cached  = get_transient( self::TRANSIENT_KEY_URL );
+		if ( is_array( $cached ) && isset( $cached['key'], $cached['url'] ) && $cached['key'] === $key ) {
+			return (string) $cached['url'];
+		}
+
+		$response = wp_remote_get( $txt_url, array( 'timeout' => 10 ) );
+		$works    = ! is_wp_error( $response )
+			&& 200 === (int) wp_remote_retrieve_response_code( $response )
+			&& trim( wp_remote_retrieve_body( $response ) ) === $key;
+		$url      = $works ? $txt_url : self::get_fallback_key_url( $key );
+
+		set_transient(
+			self::TRANSIENT_KEY_URL,
+			array(
+				'key' => $key,
+				'url' => $url,
+			),
+			DAY_IN_SECONDS
+		);
+		return $url;
+	}
+
+	/**
 	 * Auto-submits post URL on publish/update when opt-in auto-ping is enabled.
 	 *
 	 * @param string   $new_status New post status.
@@ -197,7 +245,7 @@ final class InstantIndexingModule implements ModuleInterface {
 			return;
 		}
 
-		if ( ! empty( $post->post_password ) ) {
+		if ( ! empty( $post->post_password ) || UtilityPages::is_noindex( $post->ID ) ) {
 			return;
 		}
 
@@ -259,7 +307,7 @@ final class InstantIndexingModule implements ModuleInterface {
 					array(
 						'host'        => (string) $host,
 						'key'         => $key,
-						'keyLocation' => home_url( '/' . $key . '.txt' ),
+						'keyLocation' => self::get_key_location( $key ),
 						'urlList'     => $clean_urls,
 					)
 				),
