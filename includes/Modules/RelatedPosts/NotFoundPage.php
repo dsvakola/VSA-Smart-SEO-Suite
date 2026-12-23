@@ -249,6 +249,7 @@ class NotFoundPage {
 						'posts_per_page'      => 20,
 						'no_found_rows'       => true,
 						'ignore_sticky_posts' => true,
+						'has_password'        => false,
 					)
 				);
 				foreach ( $q->posts as $id ) {
@@ -273,6 +274,7 @@ class NotFoundPage {
 						'fields'              => 'ids',
 						'posts_per_page'      => $limit + count( $ids ),
 						'ignore_sticky_posts' => true,
+						'has_password'        => false,
 						'no_found_rows'       => true,
 					)
 				);
@@ -291,7 +293,7 @@ class NotFoundPage {
 		$posts = array();
 		foreach ( $ids as $id ) {
 			$p = get_post( (int) $id );
-			if ( $p instanceof \WP_Post && 'publish' === $p->post_status ) {
+			if ( $p instanceof \WP_Post && 'publish' === $p->post_status && '' === (string) $p->post_password ) {
 				$posts[] = $p;
 			}
 		}

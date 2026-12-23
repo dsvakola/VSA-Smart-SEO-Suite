@@ -234,8 +234,8 @@ final class AuditService {
 		$titles = Settings::get_titles();
 		return array(
 			'siteUrl'           => home_url( '/' ),
-			'siteName'          => get_bloginfo( 'name' ),
-			'siteDesc'          => get_bloginfo( 'description' ),
+			'siteName'          => html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ),
+			'siteDesc'          => html_entity_decode( get_bloginfo( 'description' ), ENT_QUOTES, 'UTF-8' ),
 			'separator'         => (string) $titles['separator'],
 			'postTitleTemplate' => (string) $titles['post_title'],
 			'pageTitleTemplate' => (string) $titles['page_title'],
@@ -412,6 +412,9 @@ final class AuditService {
 	 * @return string
 	 */
 	private static function make_description( \WP_Post $post ) {
+		if ( '' !== (string) $post->post_password ) {
+			return ''; // A description would reveal text of a protected post.
+		}
 		$text = '' !== trim( $post->post_excerpt ) ? $post->post_excerpt : $post->post_content;
 		$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( strip_shortcodes( $text ) ) ) );
 		if ( mb_strlen( $text, 'UTF-8' ) < 40 ) {
@@ -442,11 +445,8 @@ final class AuditService {
 			'alt'         => array(),
 			'description' => '',
 		);
-		$undo    = array(
-			'content' => null,
-			'desc'    => false,
-			'atts'    => array(),
-		);
+		// Keeps the record of an earlier fix, so that fix can still be undone as well.
+		$undo = self::read_undo( $post );
 
 		if ( ! empty( $cfg['allow_alt_fix'] ) ) {
 			$content     = (string) $post->post_content;
@@ -457,13 +457,8 @@ final class AuditService {
 					if ( self::tag_has_alt( $tag ) ) {
 						return $tag;
 					}
-					$att_id = 0;
-					if ( preg_match( '/wp-image-(\d+)/', $tag, $c ) ) {
-						$att_id = (int) $c[1];
-					}
-					$src = preg_match( '/\ssrc\s*=\s*["\']([^"\']+)["\']/i', $tag, $s ) ? $s[1] : '';
-					$alt = self::make_alt( $att_id, $src, $post );
-					if ( '' === trim( esc_attr( $alt ) ) ) {
+					list( $new_tag, $alt, $att_id ) = self::fill_alt( $tag, $post );
+					if ( $new_tag === $tag ) {
 						return $tag;
 					}
 					$changes['alt'][] = array(
@@ -471,21 +466,17 @@ final class AuditService {
 						'alt'   => $alt,
 					);
 					if ( $att_id > 0 && '' === trim( (string) get_post_meta( $att_id, '_wp_attachment_image_alt', true ) ) ) {
-						$undo['atts'][ $att_id ] = true;
+						$undo['atts'][] = array( $att_id, sanitize_text_field( $alt ) );
 						if ( ! $dry_run ) {
 							update_post_meta( $att_id, '_wp_attachment_image_alt', sanitize_text_field( $alt ) );
 						}
 					}
-					$attr = ' alt="' . esc_attr( $alt ) . '"';
-					if ( preg_match( '/\salt\s*=\s*(?:"[^"]*"|\'[^\']*\')/i', $tag ) ) {
-						return preg_replace( '/\salt\s*=\s*(?:"[^"]*"|\'[^\']*\')/i', $attr, $tag, 1 );
-					}
-					return (string) preg_replace( '/^<img\b/i', '<img' . $attr, $tag, 1 );
+					$undo['imgs'][] = array( $tag, $new_tag );
+					return $new_tag;
 				},
 				$content
 			);
 			if ( null !== $new_content && $new_content !== $content ) {
-				$undo['content'] = $content;
 				if ( ! $dry_run ) {
 					self::write_content( $post_id, $new_content );
 				}
@@ -495,11 +486,11 @@ final class AuditService {
 			if ( $thumb > 0 && '' === trim( (string) get_post_meta( $thumb, '_wp_attachment_image_alt', true ) ) ) {
 				$alt = self::make_alt( $thumb, '', $post );
 				if ( '' !== $alt ) {
-					$changes['alt'][]       = array(
+					$changes['alt'][] = array(
 						'where' => 'featured',
 						'alt'   => $alt,
 					);
-					$undo['atts'][ $thumb ] = true;
+					$undo['atts'][]   = array( $thumb, sanitize_text_field( $alt ) );
 					if ( ! $dry_run ) {
 						update_post_meta( $thumb, '_wp_attachment_image_alt', sanitize_text_field( $alt ) );
 					}
@@ -511,7 +502,7 @@ final class AuditService {
 			$desc = self::make_description( $post );
 			if ( '' !== $desc ) {
 				$changes['description'] = $desc;
-				$undo['desc']           = true;
+				$undo['desc']           = sanitize_textarea_field( $desc );
 				if ( ! $dry_run ) {
 					PostMeta::store( $post_id, PostMeta::KEY_DESCRIPTION, sanitize_textarea_field( $desc ) );
 				}
@@ -519,7 +510,6 @@ final class AuditService {
 		}
 
 		if ( ! $dry_run && ( $changes['alt'] || '' !== $changes['description'] ) ) {
-			$undo['atts'] = array_keys( $undo['atts'] );
 			update_post_meta( $post_id, self::META_UNDO, wp_slash( wp_json_encode( $undo ) ) );
 			$fresh = get_post( $post_id );
 			if ( $fresh ) {
@@ -531,6 +521,80 @@ final class AuditService {
 		$changes['id']    = (int) $post_id;
 		$changes['title'] = self::plain_title( $post );
 		return $changes;
+	}
+
+	/**
+	 * Adds alt text to one image tag that has none.
+	 *
+	 * @param string   $tag  Image tag.
+	 * @param \WP_Post $post Post that holds the image.
+	 * @return array{0: string, 1: string, 2: int} New tag (unchanged when no text was found), alt text, attachment ID.
+	 */
+	private static function fill_alt( $tag, \WP_Post $post ) {
+		$att_id = preg_match( '/wp-image-(\d+)/', $tag, $c ) ? (int) $c[1] : 0;
+		$src    = preg_match( '/\ssrc\s*=\s*["\']([^"\']+)["\']/i', $tag, $s ) ? $s[1] : '';
+		$alt    = self::make_alt( $att_id, $src, $post );
+		if ( '' === trim( esc_attr( $alt ) ) ) {
+			return array( $tag, '', $att_id );
+		}
+		$attr  = ' alt="' . esc_attr( $alt ) . '"';
+		$start = 4; // Right after "<img".
+		$len   = 0;
+		if ( preg_match( '/\salt\s*=\s*(?:"[^"]*"|\'[^\']*\')/i', $tag, $m, PREG_OFFSET_CAPTURE ) ) {
+			$start = (int) $m[0][1];
+			$len   = strlen( $m[0][0] );
+		}
+		return array( substr_replace( $tag, $attr, $start, $len ), $alt, $att_id );
+	}
+
+	/**
+	 * Reads the undo record of a post, converting records written before version 1.6.2.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return array{imgs: array<int, array{0: string, 1: string}>, desc: string, atts: array<int, array{0: int, 1: string}>}
+	 */
+	private static function read_undo( \WP_Post $post ) {
+		$out = array(
+			'imgs' => array(),
+			'desc' => '',
+			'atts' => array(),
+		);
+		$raw = json_decode( (string) get_post_meta( $post->ID, self::META_UNDO, true ), true );
+		if ( ! is_array( $raw ) ) {
+			return $out;
+		}
+
+		foreach ( (array) ( $raw['imgs'] ?? array() ) as $pair ) {
+			if ( is_array( $pair ) && isset( $pair[0], $pair[1] ) ) {
+				$out['imgs'][] = array( (string) $pair[0], (string) $pair[1] );
+			}
+		}
+		// Older records hold the whole previous text: work out which image tags the fix changed.
+		if ( isset( $raw['content'] ) && is_string( $raw['content'] ) && preg_match_all( '/<img\b[^>]*>/i', $raw['content'], $m ) ) {
+			foreach ( $m[0] as $tag ) {
+				if ( ! self::tag_has_alt( $tag ) ) {
+					list( $new_tag ) = self::fill_alt( $tag, $post );
+					if ( $new_tag !== $tag ) {
+						$out['imgs'][] = array( $tag, $new_tag );
+					}
+				}
+			}
+		}
+
+		foreach ( (array) ( $raw['atts'] ?? array() ) as $row ) {
+			if ( is_array( $row ) && isset( $row[0], $row[1] ) ) {
+				$out['atts'][] = array( (int) $row[0], (string) $row[1] );
+			} elseif ( is_int( $row ) ) {
+				$out['atts'][] = array( $row, (string) get_post_meta( $row, '_wp_attachment_image_alt', true ) );
+			}
+		}
+
+		$desc = $raw['desc'] ?? '';
+		if ( true === $desc ) {
+			$desc = sanitize_textarea_field( self::make_description( $post ) );
+		}
+		$out['desc'] = is_string( $desc ) ? $desc : '';
+		return $out;
 	}
 
 	/**
@@ -559,18 +623,29 @@ final class AuditService {
 		if ( ! current_user_can( 'edit_post', $post_id ) ) {
 			return new \WP_Error( 'vsa_seo_forbidden', __( 'You cannot edit this post.', 'vsa-smart-seo-suite' ), array( 'status' => 403 ) );
 		}
-		$raw  = (string) get_post_meta( $post_id, self::META_UNDO, true );
-		$undo = json_decode( $raw, true );
-		if ( ! is_array( $undo ) ) {
+		$post = get_post( $post_id );
+		if ( ! $post || '' === (string) get_post_meta( $post_id, self::META_UNDO, true ) ) {
 			return new \WP_Error( 'vsa_seo_no_undo', __( 'Nothing to undo for this post.', 'vsa-smart-seo-suite' ), array( 'status' => 404 ) );
 		}
-		if ( isset( $undo['content'] ) && is_string( $undo['content'] ) ) {
-			self::write_content( $post_id, $undo['content'] );
+		$undo = self::read_undo( $post );
+
+		// Put back only what the fix changed and nobody has edited since; every later edit stays.
+		$content = (string) $post->post_content;
+		foreach ( array_reverse( $undo['imgs'] ) as $pair ) {
+			$pos = strrpos( $content, $pair[1] );
+			if ( false !== $pos ) {
+				$content = substr_replace( $content, $pair[0], $pos, strlen( $pair[1] ) );
+			}
 		}
-		foreach ( (array) ( $undo['atts'] ?? array() ) as $att_id ) {
-			delete_post_meta( (int) $att_id, '_wp_attachment_image_alt' );
+		if ( $content !== (string) $post->post_content ) {
+			self::write_content( $post_id, $content );
 		}
-		if ( ! empty( $undo['desc'] ) ) {
+		foreach ( $undo['atts'] as $row ) {
+			if ( (string) get_post_meta( $row[0], '_wp_attachment_image_alt', true ) === $row[1] ) {
+				delete_post_meta( $row[0], '_wp_attachment_image_alt' );
+			}
+		}
+		if ( '' !== $undo['desc'] && (string) get_post_meta( $post_id, PostMeta::KEY_DESCRIPTION, true ) === $undo['desc'] ) {
 			delete_post_meta( $post_id, PostMeta::KEY_DESCRIPTION );
 		}
 		delete_post_meta( $post_id, self::META_UNDO );

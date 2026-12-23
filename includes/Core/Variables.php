@@ -182,6 +182,11 @@ final class Variables {
 	 * @return string
 	 */
 	private static function compute_excerpt( \WP_Post $post ) {
+		// Text of a password-protected post must never reach meta tags, social cards or schema.
+		if ( '' !== (string) $post->post_password ) {
+			return '';
+		}
+
 		$raw = '' !== trim( (string) $post->post_excerpt )
 			? $post->post_excerpt
 			: wp_strip_all_tags( strip_shortcodes( $post->post_content ) );

@@ -281,6 +281,7 @@ class RelatedPostsModule implements ModuleInterface {
 			$url   = get_permalink( $p );
 			$title = get_the_title( $p );
 			$raw   = '' !== trim( (string) $p->post_excerpt ) ? $p->post_excerpt : strip_shortcodes( $p->post_content );
+			$raw   = '' !== (string) $p->post_password ? '' : $raw; // Never show text of a protected post.
 			$text  = wp_trim_words( wp_strip_all_tags( $raw ), $words, '…' );
 
 			$html .= '<article class="vsa-seo-related-card">';

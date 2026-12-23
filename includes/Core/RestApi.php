@@ -580,11 +580,13 @@ final class RestApi {
 			array(
 				'success'  => true,
 				'imported' => $result['imported'],
+				'updated'  => $result['updated'],
 				'skipped'  => $result['skipped'],
 				'message'  => sprintf(
-					/* translators: 1: Imported count, 2: Skipped count. */
-					__( 'Imported %1$d redirect(s) (%2$d skipped).', 'vsa-smart-seo-suite' ),
+					/* translators: 1: Imported count, 2: Updated count, 3: Skipped count. */
+					__( 'Imported %1$d redirect(s), updated %2$d, skipped %3$d (already present or not valid).', 'vsa-smart-seo-suite' ),
 					$result['imported'],
+					$result['updated'],
 					$result['skipped']
 				),
 			)

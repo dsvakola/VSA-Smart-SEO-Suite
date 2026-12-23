@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.1
+Stable tag: 1.6.2
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -65,6 +65,15 @@ No. Every module and feature is 100% free and unlocked with zero upsells or upgr
 Yes. Database tables are indexed and 404 logs are aggregated and automatically pruned so your database stays lightweight on shared cPanel hosting.
 
 == Changelog ==
+
+= 1.6.2 =
+* Security: the text of password-protected posts no longer appears in meta descriptions, social tags, schema or the Smart 404 page.
+* Fix: Undo in Auto SEO Audit reverses only the fix and keeps every edit made afterwards.
+* Fix: redirects and the 404 Monitor work with addresses in Marathi, Hindi, accented letters and spaces.
+* Fix: redirect loops of any length are refused, including loops between prefix and regex rules.
+* Fix: importing the same redirects again no longer creates duplicate rules. A changed rule is updated.
+* Fix: Auto SEO Audit gives the same score as the editor when the site name contains "&" or quotes.
+* New: settings can be restored from the downloaded backup file (Import & Export tab). The file now holds the Related Posts, Statistics and Auto SEO Audit settings too.
 
 = 1.6.1 =
 * Fix: the video and news sitemaps are always valid XML. Descriptions with "..." no longer break them.

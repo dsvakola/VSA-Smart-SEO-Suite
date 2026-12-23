@@ -112,9 +112,7 @@ final class RedirectionsModule implements ModuleInterface {
 		}
 
 		// Prevent self-redirect loop.
-		$dest_path = wp_parse_url( $dest, PHP_URL_PATH );
-		$req_path  = (string) strtok( $request_path, '?' );
-		if ( is_string( $dest_path ) && untrailingslashit( $dest_path ) === untrailingslashit( $req_path ) && ! wp_parse_url( $dest, PHP_URL_QUERY ) ) {
+		if ( RedirectRepository::is_same_page( $dest, $request_path ) ) {
 			return;
 		}
 
@@ -201,7 +199,8 @@ final class RedirectionsModule implements ModuleInterface {
 	 * @return string
 	 */
 	public static function get_relative_request_path() {
-		$raw_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		// esc_url_raw() keeps percent-encoded letters (Marathi, accents); sanitize_text_field() would delete them.
+		$raw_uri = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 		if ( '' === $raw_uri ) {
 			return '';
 		}
@@ -218,6 +217,6 @@ final class RedirectionsModule implements ModuleInterface {
 		if ( '' !== $parsed_query ) {
 			$rel .= '?' . $parsed_query;
 		}
-		return $rel;
+		return RedirectRepository::readable_url( $rel );
 	}
 }

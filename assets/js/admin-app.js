@@ -1391,6 +1391,58 @@
 		}
 	}
 
+	const BACKUP_SECTIONS = ['modules', 'general', 'titles', 'related', 'stats', 'audit'];
+
+	/**
+	 * Restores settings from a file made by "Download Settings JSON". Unknown entries are ignored.
+	 */
+	async function restoreSettings(file) {
+		if (!file || state.isSaving) {
+			return;
+		}
+		let data = null;
+		try {
+			data = JSON.parse(await file.text());
+		} catch (e) {
+			data = null;
+		}
+		const found = BACKUP_SECTIONS.filter(function (s) {
+			return data && data[s] && typeof data[s] === 'object' && !Array.isArray(data[s]);
+		});
+		if (!found.length) {
+			showNotice('This is not a VSA Smart SEO settings file. Nothing was changed.', true);
+			return;
+		}
+		if (!window.confirm('Restore settings from "' + file.name + '"? Your current settings will be replaced.')) {
+			return;
+		}
+		state.isSaving = true;
+		render();
+		try {
+			for (let i = 0; i < found.length; i++) {
+				const section = found[i];
+				const clean = {};
+				Object.keys(state[section]).forEach(function (key) {
+					const val = data[section][key];
+					const cur = state[section][key];
+					const isScalar = ['string', 'number', 'boolean'].indexOf(typeof val) !== -1;
+					if (Array.isArray(cur) ? Array.isArray(val) : isScalar) {
+						clean[key] = val;
+					}
+				});
+				const res = await apiPost('settings', { section: section, data: clean });
+				state[section] = Object.assign({}, res.data);
+				snapshots[section] = JSON.stringify(state[section]);
+			}
+			showNotice('Settings restored from "' + file.name + '".', false);
+		} catch (err) {
+			showNotice('The restore stopped before it was complete: ' + (err.message || cfg.i18n.error), true);
+		} finally {
+			state.isSaving = false;
+			render();
+		}
+	}
+
 	async function runOneClickImport(source, includeSettings, includePosts, includeRedirects) {
 		state.importStatus = { running: true, progress: 5, message: 'Starting ' + (source === 'rank_math' ? 'Rank Math' : 'Yoast SEO') + ' import...' };
 		render();
@@ -1649,24 +1701,35 @@
 						: h('p', { className: 'vsa-seo-help' }, 'No Yoast SEO data detected on this site.')
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Export VSA Smart SEO Settings (JSON)'),
-					h('p', { className: 'vsa-seo-help', style: 'margin-bottom:10px;' }, 'Download a portable backup of your Modules, General Settings, and Titles & Meta templates.'),
+					h('h3', null, 'Back Up and Restore Settings (JSON)'),
+					h('p', { className: 'vsa-seo-help', style: 'margin-bottom:10px;' }, 'Download a backup of your modules and settings, or restore one. AI keys, role permissions and redirects are not included.'),
 					h('button', {
 						type: 'button',
 						className: 'button button-secondary',
 						onClick: function () {
-							const payload = JSON.stringify({
-								modules: state.modules,
-								general: state.general,
-								titles: state.titles
-							}, null, 2);
+							const backup = {};
+							BACKUP_SECTIONS.forEach(function (s) { backup[s] = state[s]; });
+							const payload = JSON.stringify(backup, null, 2);
 							const blob = new Blob([payload], { type: 'application/json' });
 							const a = document.createElement('a');
 							a.href = URL.createObjectURL(blob);
 							a.download = 'vsa-smart-seo-settings.json';
 							a.click();
 						}
-					}, 'Download Settings JSON')
+					}, 'Download Settings JSON'),
+					' ',
+					h('button', {
+						type: 'button',
+						className: 'button button-secondary',
+						disabled: state.isSaving,
+						onClick: function () {
+							const input = document.createElement('input');
+							input.type = 'file';
+							input.accept = '.json,application/json';
+							input.addEventListener('change', function () { restoreSettings(input.files[0]); });
+							input.click();
+						}
+					}, 'Restore from File')
 				])
 			])
 		]);
