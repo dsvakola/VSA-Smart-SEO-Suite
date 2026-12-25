@@ -9,6 +9,7 @@ namespace VSA\SmartSeoSuite\Modules\AutoAudit;
 
 use VSA\SmartSeoSuite\Core\RestApi;
 use VSA\SmartSeoSuite\Core\Settings;
+use VSA\SmartSeoSuite\Modules\SeoAnalyzer\AnalyzerData;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -149,16 +150,9 @@ final class AuditRest {
 		$ids   = array_filter( array_map( 'absint', explode( ',', (string) $request->get_param( 'ids' ) ) ) );
 		$ids   = array_slice( array_values( $ids ), 0, 10 );
 		$mode  = 'all' === $request->get_param( 'mode' ) ? 'all' : 'unscored';
-		$items = AuditService::batch( $mode, absint( $request->get_param( 'after_id' ) ), (int) ( $request->get_param( 'limit' ) ? $request->get_param( 'limit' ) : 5 ), $ids, (bool) $request->get_param( 'ids_only' ) );
-		$last  = $items ? (int) end( $items )['id'] : 0;
-		return rest_ensure_response(
-			array(
-				'items'    => $items,
-				'last_id'  => $last,
-				'context'  => AuditService::context(),
-				'finished' => empty( $items ) && empty( $ids ),
-			)
-		);
+		$limit = $request->get_param( 'limit' ) ? (int) $request->get_param( 'limit' ) : 5;
+		$batch = AuditService::batch( $mode, absint( $request->get_param( 'after_id' ) ), $limit, $ids, (bool) $request->get_param( 'ids_only' ) );
+		return rest_ensure_response( $batch + array( 'context' => AnalyzerData::for_site() ) );
 	}
 
 	/**

@@ -8,6 +8,8 @@
 namespace VSA\SmartSeoSuite\Modules\RelatedPosts;
 
 use VSA\SmartSeoSuite\Core\Settings;
+use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
+use VSA\SmartSeoSuite\Modules\Statistics\StatisticsModule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -165,8 +167,13 @@ class NotFoundPage {
 
 		$html = '';
 		if ( ! empty( $cfg['search_404'] ) && ! $this->theme_has_search ) {
+			$block = array(
+				'label'      => __( 'Search', 'vsa-smart-seo-suite' ),
+				'showLabel'  => false,
+				'buttonText' => __( 'Search', 'vsa-smart-seo-suite' ),
+			);
 			$form  = wp_is_block_theme()
-				? do_blocks( '<!-- wp:search {"label":"Search","showLabel":false,"buttonText":"Search"} /-->' )
+				? do_blocks( '<!-- wp:search ' . wp_json_encode( $block ) . ' /-->' )
 				: get_search_form( array( 'echo' => false ) );
 			$html .= '<div class="vsa-seo-404-search">' . $form . '</div>';
 		}
@@ -197,13 +204,18 @@ class NotFoundPage {
 	}
 
 	/**
-	 * Meaningful words from the missing URL.
+	 * Meaningful words from the missing URL. Crawlers and requests for scripts get none, because searching the
+	 * posts for each of their addresses would only slow the site down.
 	 *
 	 * @return string[]
 	 */
 	private function request_terms() {
-		$path = preg_replace( '/\.(html?|php|aspx?)$/i', '', $this->request_path() );
-		$path = mb_strtolower( (string) $path );
+		$agent = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
+		$path  = $this->request_path();
+		if ( StatisticsModule::is_bot( $agent ) || preg_match( '/\.(php\d?|phtml|aspx?|jsp|cgi)$/i', $path ) ) {
+			return array();
+		}
+		$path = mb_strtolower( (string) preg_replace( '/\.html?$/i', '', $path ) );
 		$bits = preg_split( '/[\s\-_\/\.\+,~%]+/u', $path );
 		$stop = array( 'the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'were', 'you', 'your', 'our', 'how', 'what', 'why', 'when', 'where', 'who', 'into', 'about', 'page', 'post', 'posts', 'category', 'tag', 'author', 'amp', 'feed', 'index', 'html', 'www', 'http', 'https', 'wp', 'content', 'uploads', 'admin', 'blog' );
 
@@ -236,67 +248,44 @@ class NotFoundPage {
 		}
 		$key = 'vsa_seo_404_' . md5( wp_json_encode( array( $terms, $types, $limit ) ) . '|' . get_option( RelatedPostsModule::OPTION_CACHE_VER, '0' ) );
 		$ids = get_transient( $key );
-
 		if ( ! is_array( $ids ) ) {
-			$scores = array();
-			foreach ( $terms as $term ) {
-				$q = new \WP_Query(
-					array(
-						's'                   => $term,
-						'post_type'           => $types,
-						'post_status'         => 'publish',
-						'fields'              => 'ids',
-						'posts_per_page'      => 20,
-						'no_found_rows'       => true,
-						'ignore_sticky_posts' => true,
-						'has_password'        => false,
-					)
-				);
-				foreach ( $q->posts as $id ) {
-					$id = (int) $id;
-					if ( ! isset( $scores[ $id ] ) ) {
-						$scores[ $id ] = 0;
-					}
-					$scores[ $id ] += 1;
-					if ( false !== mb_stripos( (string) get_post_field( 'post_title', $id ), $term ) ) {
-						$scores[ $id ] += 2;
-					}
-				}
-			}
-			arsort( $scores );
-			$ids = array_slice( array_keys( $scores ), 0, $limit );
-
-			if ( count( $ids ) < $limit ) {
-				$latest = get_posts(
-					array(
-						'post_type'           => $types,
-						'post_status'         => 'publish',
-						'fields'              => 'ids',
-						'posts_per_page'      => $limit + count( $ids ),
-						'ignore_sticky_posts' => true,
-						'has_password'        => false,
-						'no_found_rows'       => true,
-					)
-				);
-				foreach ( $latest as $id ) {
-					if ( count( $ids ) >= $limit ) {
-						break;
-					}
-					if ( ! in_array( (int) $id, $ids, true ) ) {
-						$ids[] = (int) $id;
-					}
-				}
-			}
+			$ids = self::query_posts( $terms, $types, $limit * 2 );
 			set_transient( $key, $ids, 12 * HOUR_IN_SECONDS );
 		}
 
 		$posts = array();
 		foreach ( $ids as $id ) {
 			$p = get_post( (int) $id );
-			if ( $p instanceof \WP_Post && 'publish' === $p->post_status && '' === (string) $p->post_password ) {
+			if ( $p instanceof \WP_Post && 'publish' === $p->post_status && '' === (string) $p->post_password && ! PostMeta::is_noindex( $p->ID ) ) {
 				$posts[] = $p;
 			}
 		}
-		return $posts;
+		return array_slice( $posts, 0, $limit );
+	}
+
+	/**
+	 * Returns published posts with a single query: the best matches first, then the latest posts. A word in the
+	 * title counts three times as much as one in the text.
+	 *
+	 * @param string[] $terms Words.
+	 * @param string[] $types Post types.
+	 * @param int      $limit Maximum number of posts.
+	 * @return array<int, int>
+	 */
+	private static function query_posts( array $terms, array $types, $limit ) {
+		global $wpdb;
+
+		$terms  = $terms ? $terms : array( '' ); // Without words all posts match alike, so the latest come first.
+		$in     = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+		$score  = implode( ' + ', array_fill( 0, count( $terms ), '(post_title LIKE %s) * 3 + (post_content LIKE %s)' ) );
+		$values = array_merge( array( $wpdb->posts ), $types );
+		foreach ( $terms as $term ) {
+			$like = '%' . $wpdb->esc_like( $term ) . '%';
+			array_push( $values, $like, $like );
+		}
+		$values[] = $limit;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $in and $score hold placeholders only, one for each entry of $values; find_posts() caches the result.
+		return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM %i WHERE post_type IN ($in) AND post_status = 'publish' AND post_password = '' ORDER BY $score DESC, post_date DESC LIMIT %d", $values ) ) );
 	}
 }

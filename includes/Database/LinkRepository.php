@@ -7,6 +7,9 @@
 
 namespace VSA\SmartSeoSuite\Database;
 
+use VSA\SmartSeoSuite\Core\Variables;
+use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -40,19 +43,22 @@ final class LinkRepository {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->delete( $table, array( 'post_id' => $post_id ), array( '%d' ) );
 
-		foreach ( $links as $link ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-			$wpdb->insert(
-				$table,
-				array(
-					'post_id'        => $post_id,
-					'target_post_id' => absint( isset( $link['target_post_id'] ) ? $link['target_post_id'] : 0 ),
-					'target_url'     => substr( esc_url_raw( (string) $link['target_url'] ), 0, 500 ),
-					'link_type'      => 'external' === $link['link_type'] ? 'external' : 'internal',
-					'is_nofollow'    => ! empty( $link['is_nofollow'] ) ? 1 : 0,
-				),
-				array( '%d', '%d', '%s', '%s', '%d' )
-			);
+		// One query for up to 100 links, instead of one query per link.
+		foreach ( array_chunk( $links, 100 ) as $chunk ) {
+			$values = array( $table );
+			foreach ( $chunk as $link ) {
+				array_push(
+					$values,
+					$post_id,
+					absint( $link['target_post_id'] ),
+					substr( esc_url_raw( (string) $link['target_url'] ), 0, 500 ),
+					'external' === $link['link_type'] ? 'external' : 'internal',
+					empty( $link['is_nofollow'] ) ? 0 : 1
+				);
+			}
+			$rows = implode( ', ', array_fill( 0, count( $chunk ), '(%d, %d, %s, %s, %d)' ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $rows holds placeholders only.
+			$wpdb->query( $wpdb->prepare( "INSERT INTO %i (post_id, target_post_id, target_url, link_type, is_nofollow) VALUES $rows", $values ) );
 		}
 	}
 
@@ -118,12 +124,12 @@ final class LinkRepository {
 			}
 		}
 
-		// Incoming internal links grouped by target_post_id.
+		// Incoming links from other published posts, grouped by target_post_id.
 		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Dynamic IN list safely built from %d placeholders.
 		$sql_in = $wpdb->prepare(
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $placeholders is strictly %d repeat list.
-			"SELECT target_post_id, COUNT(*) AS cnt FROM %i WHERE target_post_id IN ($placeholders) AND link_type = %s GROUP BY target_post_id",
-			...array_merge( array( $table ), $ids, array( 'internal' ) )
+			"SELECT l.target_post_id, COUNT(*) AS cnt FROM %i l INNER JOIN %i p ON p.ID = l.post_id AND p.post_status = 'publish' WHERE l.target_post_id IN ($placeholders) AND l.post_id <> l.target_post_id GROUP BY l.target_post_id",
+			...array_merge( array( $table, $wpdb->posts ), $ids )
 		);
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
 		$in_rows = $wpdb->get_results( $sql_in, ARRAY_A );
@@ -140,14 +146,15 @@ final class LinkRepository {
 	}
 
 	/**
-	 * Returns suggested internal posts to link to based on keyword and shared categories/tags.
+	 * Suggests posts to link to: those that share the keyword, words of the title, a category or a tag.
 	 *
 	 * @param int    $post_id Current post ID.
-	 * @param string $keyword Optional focus keyword.
+	 * @param string $title   Title as it is in the editor; the stored one of a new post is "Auto Draft".
+	 * @param string $keyword Focus keyword, or ''.
 	 * @param int    $limit   Max suggestions.
 	 * @return array<int, array<string, string>>
 	 */
-	public static function get_suggestions( $post_id, $keyword = '', $limit = 8 ) {
+	public static function get_suggestions( $post_id, $title, $keyword, $limit ) {
 		global $wpdb;
 
 		$post_id = absint( $post_id );
@@ -165,19 +172,14 @@ final class LinkRepository {
 		);
 		$exclude        = array_merge( array( $post_id ), array_map( 'absint', is_array( $already_linked ) ? $already_linked : array() ) );
 
-		$types = get_post_types( array( 'public' => true ), 'names' );
-		unset( $types['attachment'] );
-
-		$keyword = trim( sanitize_text_field( (string) $keyword ) );
-		$title   = (string) get_the_title( $post_id );
-		$stop    = array( 'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'you', 'are', 'how', 'what', 'why', 'now', 'new', 'tips' );
+		$stop = array( 'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'you', 'are', 'how', 'what', 'why', 'now', 'new', 'tips' );
 
 		// Search terms: the focus keyword first, then significant words of the title.
 		$terms = array();
 		if ( '' !== $keyword ) {
 			$terms[] = $keyword;
 		}
-		foreach ( preg_split( '/[^\p{L}\p{N}]+/u', strtolower( $title ) ) as $word ) {
+		foreach ( preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( $title ) ) as $word ) {
 			if ( '' !== $word && mb_strlen( $word ) > 3 && ! in_array( $word, $stop, true ) ) {
 				$terms[] = $word;
 			}
@@ -185,7 +187,7 @@ final class LinkRepository {
 		$terms = array_slice( array_values( array_unique( $terms ) ), 0, 5 );
 
 		$base = array(
-			'post_type'           => array_values( $types ),
+			'post_type'           => PostMeta::get_post_types(),
 			'post_status'         => 'publish',
 			'posts_per_page'      => 12 + count( $exclude ),
 			'orderby'             => 'modified',
@@ -236,9 +238,8 @@ final class LinkRepository {
 
 		// 4. Landing pages whose title contains one of the terms (e.g. a "Software" hub page).
 		foreach ( $posts as $id => $p ) {
-			$low = strtolower( $p->post_title );
 			foreach ( $terms as $term ) {
-				if ( false !== strpos( $low, strtolower( $term ) ) ) {
+				if ( false !== mb_stripos( $p->post_title, $term ) ) {
 					$scores[ $id ] += 4;
 				}
 			}
@@ -255,10 +256,13 @@ final class LinkRepository {
 		arsort( $scores );
 		$suggestions = array();
 		foreach ( array_keys( $scores ) as $id ) {
+			if ( PostMeta::is_noindex( $id ) ) {
+				continue; // A page that is hidden from search engines, such as a "Thank you" page.
+			}
 			$p             = $posts[ $id ];
 			$suggestions[] = array(
 				'id'    => (string) $p->ID,
-				'title' => get_the_title( $p ),
+				'title' => Variables::plain_title( $p ),
 				'url'   => (string) get_permalink( $p ),
 				'type'  => $p->post_type,
 			);

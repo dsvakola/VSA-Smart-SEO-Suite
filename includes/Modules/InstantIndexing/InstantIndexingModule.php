@@ -10,7 +10,6 @@ namespace VSA\SmartSeoSuite\Modules\InstantIndexing;
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
-use VSA\SmartSeoSuite\Modules\TitlesMeta\UtilityPages;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -46,42 +45,6 @@ final class InstantIndexingModule implements ModuleInterface {
 	 */
 	public function get_id() {
 		return 'instant_indexing';
-	}
-
-	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( 'Instant Indexing (IndexNow)', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Opt-in automatic and manual URL submission to IndexNow with zero-config verification key routing.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'integrations';
-	}
-
-	/**
-	 * Disabled by default (strictly opt-in external service).
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return false;
 	}
 
 	/**
@@ -123,8 +86,7 @@ final class InstantIndexingModule implements ModuleInterface {
 		$general = Settings::get_general();
 		$key     = strtolower( wp_generate_password( 32, false, false ) );
 		Settings::update_general( array_merge( $general, array( 'indexnow_key' => $key ) ) );
-		flush_rewrite_rules( false );
-		return $key;
+		return $key; // register_rewrites() adds the rule for the new key on the next request.
 	}
 
 	/**
@@ -240,20 +202,21 @@ final class InstantIndexingModule implements ModuleInterface {
 			return;
 		}
 
-		$robots = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_ROBOTS, true ) );
-		if ( ! empty( $robots['noindex'] ) ) {
-			return;
-		}
-
-		if ( ! empty( $post->post_password ) || UtilityPages::is_noindex( $post->ID ) ) {
-			return;
-		}
-
 		$url = get_permalink( $post );
-		if ( $url ) {
+		if ( $url && self::may_submit( $post ) ) {
 			// Deferred so publishing never waits on a remote HTTP call; identical events are de-duplicated by WordPress.
 			wp_schedule_single_event( time() + 10, self::HOOK_PING, array( $url ) );
 		}
+	}
+
+	/**
+	 * Whether a post is meant to be found by search engines.
+	 *
+	 * @param \WP_Post $post Post object.
+	 * @return bool
+	 */
+	private static function may_submit( \WP_Post $post ) {
+		return 'publish' === $post->post_status && '' === (string) $post->post_password && ! PostMeta::is_noindex( $post->ID );
 	}
 
 	/**
@@ -263,9 +226,35 @@ final class InstantIndexingModule implements ModuleInterface {
 	 * @return void
 	 */
 	public static function run_scheduled_ping( $url ) {
-		if ( Settings::is_module_enabled( 'instant_indexing' ) && is_string( $url ) && '' !== $url ) {
+		if ( ! Settings::is_module_enabled( 'instant_indexing' ) || ! is_string( $url ) || '' === $url ) {
+			return;
+		}
+		// The SEO fields of a new post are saved after its status changed, so "No Index" is known only now.
+		$post = get_post( url_to_postid( $url ) );
+		if ( ! $post instanceof \WP_Post || self::may_submit( $post ) ) {
 			self::submit_urls( array( $url ) );
 		}
+	}
+
+	/**
+	 * Says in words what the answer of IndexNow means.
+	 *
+	 * @param int $code HTTP status code.
+	 * @return string
+	 */
+	private static function explain_status( $code ) {
+		switch ( $code ) {
+			case 200:
+				return __( 'Received by IndexNow.', 'vsa-smart-seo-suite' );
+			case 202:
+				return __( 'Received by IndexNow. It will check the key of your site next.', 'vsa-smart-seo-suite' );
+			case 403:
+				return __( 'IndexNow could not find the key of your site. Open its address under "About the key": the page must show the key and nothing else.', 'vsa-smart-seo-suite' );
+			case 429:
+				return __( 'IndexNow has received too many addresses. Please try again later.', 'vsa-smart-seo-suite' );
+		}
+		/* translators: %d: HTTP status code. */
+		return sprintf( __( 'IndexNow did not accept this (error %d).', 'vsa-smart-seo-suite' ), $code );
 	}
 
 	/**
@@ -289,7 +278,7 @@ final class InstantIndexingModule implements ModuleInterface {
 			return array(
 				'success' => false,
 				'status'  => 400,
-				'message' => __( 'No valid URLs provided.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'Please enter at least one address of this website.', 'vsa-smart-seo-suite' ),
 			);
 		}
 
@@ -321,13 +310,7 @@ final class InstantIndexingModule implements ModuleInterface {
 		} else {
 			$code    = (int) wp_remote_retrieve_response_code( $response );
 			$ok      = $code >= 200 && $code < 300;
-			$message = $ok
-				? __( 'Submitted successfully to IndexNow.', 'vsa-smart-seo-suite' )
-				: sprintf(
-					/* translators: %d: HTTP status code. */
-					__( 'IndexNow responded with HTTP %d.', 'vsa-smart-seo-suite' ),
-					$code
-				);
+			$message = self::explain_status( $code );
 		}
 
 		self::append_log(

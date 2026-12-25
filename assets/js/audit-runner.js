@@ -5,6 +5,7 @@
 	 * Scores posts in the browser with the same analyzer the editor uses, then stores the result.
 	 * Posts are fetched and saved a few at a time so the site is never slowed down.
 	 */
+	const { request } = window.VsaSeoCommon;
 	const PAUSE_MS = 1500;
 	const FIREWALL_MSG = 'Your server returned a web page instead of data. A firewall or security service on your hosting may be limiting requests. Wait a few minutes, then press the button again: the audit continues where it stopped.';
 
@@ -12,59 +13,32 @@
 		return new Promise(function (resolve) { setTimeout(resolve, ms); });
 	}
 
-	async function callOnce(cfg, method, endpoint, body) {
-		const opts = { method: method, headers: { 'X-WP-Nonce': cfg.nonce }, credentials: 'same-origin' };
-		if (body) {
-			opts.headers['Content-Type'] = 'application/json';
-			opts.body = JSON.stringify(body);
-		}
-		// Works with pretty permalinks (/wp-json/...) and plain ones (?rest_route=...).
-		const url = cfg.restUrl.indexOf('?') !== -1 ? cfg.restUrl + endpoint.replace('?', '&') : cfg.restUrl + endpoint;
-		const res = await fetch(url, opts);
-		const text = await res.text();
-		let json = null;
-		try { json = JSON.parse(text); } catch (e) { json = null; }
-		if (json === null) {
-			// Another plugin may print a script before our data: read the data that follows it.
-			const at = text.search(/[{[]/);
-			if (at > 0) {
-				try { json = JSON.parse(text.slice(at)); } catch (e) { json = null; }
-			}
-		}
-		if (json === null) {
-			const err = new Error(FIREWALL_MSG);
-			err.notJson = true;
-			throw err;
-		}
-		if (!res.ok) {
-			throw new Error((json && json.message) || 'Request failed');
-		}
-		return json;
-	}
-
 	/**
 	 * One request; when the host answers with a page instead of data, waits once and tries again.
 	 */
 	async function call(cfg, method, endpoint, body) {
 		try {
-			return await callOnce(cfg, method, endpoint, body);
+			return await request(cfg, method, endpoint, body);
 		} catch (err) {
 			if (!err.notJson) { throw err; }
 			await sleep(8000);
-			return callOnce(cfg, method, endpoint, body);
+			try {
+				return await request(cfg, method, endpoint, body);
+			} catch (again) {
+				throw again.notJson ? new Error(FIREWALL_MSG) : again;
+			}
 		}
 	}
 
 	function scoreItem(item, ctx) {
-		const isPage = item.type === 'page';
 		const result = window.VsaSeoAnalyzer.analyze({
 			primaryKeyword: item.primary,
 			secondaryKeywords: item.secondary,
 			isPillar: item.pillar,
 			seoTitle: item.seoTitle,
 			seoDescription: item.seoDesc,
-			defaultTitleTemplate: isPage ? ctx.pageTitleTemplate : ctx.postTitleTemplate,
-			defaultDescTemplate: isPage ? ctx.pageDescTemplate : ctx.postDescTemplate,
+			defaultTitleTemplate: item.titleTemplate,
+			defaultDescTemplate: item.descTemplate,
 			slug: item.slug,
 			contentHtml: item.content,
 			siteUrl: ctx.siteUrl,
@@ -73,8 +47,7 @@
 				siteName: ctx.siteName,
 				siteDesc: ctx.siteDesc,
 				postTitle: item.title,
-				content: item.content,
-				excerpt: item.excerpt
+				variables: item.variables
 			}
 		});
 		return { id: item.id, score: result.seoScore, insights: result.insightsScore };
@@ -124,8 +97,12 @@
 				return { done: done, stopped: true };
 			}
 			const list = await call(cfg, 'GET', 'audit/batch?ids_only=1&mode=' + (opts.mode || 'unscored') + '&limit=3&after_id=' + after);
-			if (!list.items.length) {
+			if (!list.last_id) {
 				return { done: done, stopped: false };
+			}
+			after = list.last_id;
+			if (!list.items.length) {
+				continue; // Posts that this user may not edit.
 			}
 			const loaded = await loadItems(cfg, list.items);
 			const rows = [];
@@ -155,18 +132,10 @@
 					opts.onFail(f);
 				}
 			});
-			after = list.last_id;
 			// Gentle pace so shared hosting and firewalls are never flooded.
 			await sleep(PAUSE_MS);
 		}
 	}
 
-	/**
-	 * Scores one post that is open in the editor and stores the result without marking the post as changed.
-	 */
-	async function saveOne(cfg, id, score, insights) {
-		return call(cfg, 'POST', 'audit/save', { items: [{ id: id, score: score, insights: insights }] });
-	}
-
-	window.VsaSeoAudit = { sleep: sleep, call: call, saveOne: saveOne, scoreItem: scoreItem, scoreAndSave: scoreAndSave, run: run };
+	window.VsaSeoAudit = { sleep: sleep, call: call, scoreItem: scoreItem, scoreAndSave: scoreAndSave, run: run };
 })(window);

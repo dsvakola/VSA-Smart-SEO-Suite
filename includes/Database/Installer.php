@@ -24,11 +24,26 @@ final class Installer {
 	 *
 	 * @return void
 	 */
-	public static function maybe_install() {
-		$installed = get_option( self::OPTION_DB_VERSION, '' );
-		if ( VSA_SEO_DB_VERSION !== $installed ) {
+	public static function init() {
+		if ( VSA_SEO_DB_VERSION !== get_option( self::OPTION_DB_VERSION, '' ) ) {
 			self::install();
 		}
+		add_filter( 'wpmu_drop_tables', array( __CLASS__, 'drop_with_site' ), 10, 2 );
+	}
+
+	/**
+	 * Lets WordPress delete the tables of this plugin when a site of a network is deleted.
+	 *
+	 * @param array<int|string, string> $tables  Table names.
+	 * @param int                       $site_id Site ID.
+	 * @return array<int|string, string>
+	 */
+	public static function drop_with_site( $tables, $site_id ) {
+		global $wpdb;
+		foreach ( array( 'redirects', '404_logs', 'stats', 'stats_seen', 'links' ) as $name ) {
+			$tables[] = $wpdb->get_blog_prefix( $site_id ) . 'vsa_seo_' . $name;
+		}
+		return $tables;
 	}
 
 	/**

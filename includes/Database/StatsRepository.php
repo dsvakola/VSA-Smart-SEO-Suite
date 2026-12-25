@@ -18,6 +18,11 @@ final class StatsRepository {
 	const OPTION_SALT = 'vsa_seo_stats_salt';
 
 	/**
+	 * Different pages, referrers and so on that are kept for one day.
+	 */
+	const MAX_ITEMS_PER_DAY = 2000;
+
+	/**
 	 * Counter table.
 	 *
 	 * @return string
@@ -47,28 +52,22 @@ final class StatsRepository {
 	}
 
 	/**
-	 * Adds to one counter.
+	 * Adds 1 to several counters with a single query.
 	 *
-	 * @param string $day    Y-m-d.
-	 * @param string $metric Metric key.
-	 * @param string $item   Item.
-	 * @param int    $by     Increment.
+	 * @param string                        $day      Y-m-d.
+	 * @param array<int, array<int, mixed>> $counters Pairs of metric and item.
 	 * @return void
 	 */
-	public static function bump( $day, $metric, $item, $by = 1 ) {
+	public static function bump( $day, array $counters ) {
 		global $wpdb;
-		$item = function_exists( 'mb_substr' ) ? mb_substr( (string) $item, 0, 191 ) : substr( (string) $item, 0, 191 );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->query(
-			$wpdb->prepare(
-				'INSERT INTO %i (day, metric, item, hits) VALUES (%s, %s, %s, %d) ON DUPLICATE KEY UPDATE hits = hits + VALUES(hits)',
-				self::table(),
-				$day,
-				$metric,
-				$item,
-				(int) $by
-			)
-		);
+		sort( $counters ); // Every request locks the rows in the same order, so two visits at once cannot block each other.
+		$values = array( self::table() );
+		foreach ( $counters as $counter ) {
+			array_push( $values, $day, $counter[0], mb_substr( (string) $counter[1], 0, 191 ) );
+		}
+		$rows = implode( ', ', array_fill( 0, count( $counters ), '(%s, %s, %s, 1)' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $rows holds placeholders only.
+		$wpdb->query( $wpdb->prepare( "INSERT INTO %i (day, metric, item, hits) VALUES $rows ON DUPLICATE KEY UPDATE hits = hits + 1", $values ) );
 	}
 
 	/**
@@ -118,6 +117,14 @@ final class StatsRepository {
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE day < %s', self::table(), $cutoff ) );
 		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE day < %s', self::seen_table(), $seen ) );
+
+		// Made-up addresses must not be able to fill the database: only the longest lists of yesterday are cut.
+		foreach ( array( 'page', 'landing', 'ref', '404' ) as $metric ) {
+			$excess = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE day = %s AND metric = %s', self::table(), $seen, $metric ) ) - self::MAX_ITEMS_PER_DAY;
+			if ( $excess > 0 ) {
+				$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE day = %s AND metric = %s ORDER BY hits ASC LIMIT %d', self::table(), $seen, $metric, $excess ) );
+			}
+		}
 		// phpcs:enable
 	}
 

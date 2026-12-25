@@ -7,6 +7,12 @@
 
 namespace VSA\SmartSeoSuite\Core;
 
+use VSA\SmartSeoSuite\Database\Log404Repository;
+use VSA\SmartSeoSuite\Database\RedirectRepository;
+use VSA\SmartSeoSuite\Database\StatsRepository;
+use VSA\SmartSeoSuite\Modules\InstantIndexing\InstantIndexingModule;
+use VSA\SmartSeoSuite\Modules\LinkCounter\LinkCounterModule;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -20,12 +26,13 @@ final class Cron {
 	public const HOOK_DAILY = 'vsa_seo_daily_maintenance';
 
 	/**
-	 * Registers cron action callback.
+	 * Registers cron action callback. The event is also scheduled again if it ever gets lost.
 	 *
 	 * @return void
 	 */
 	public static function init() {
 		add_action( self::HOOK_DAILY, array( __CLASS__, 'run_daily_maintenance' ) );
+		add_action( 'admin_init', array( __CLASS__, 'schedule' ) );
 	}
 
 	/**
@@ -40,23 +47,26 @@ final class Cron {
 	}
 
 	/**
-	 * Unschedules daily maintenance event.
+	 * Unschedules every event of this plugin.
 	 *
 	 * @return void
 	 */
 	public static function unschedule() {
-		wp_clear_scheduled_hook( self::HOOK_DAILY );
+		foreach ( array( self::HOOK_DAILY, LinkCounterModule::HOOK_REINDEX, InstantIndexingModule::HOOK_PING ) as $hook ) {
+			wp_unschedule_hook( $hook );
+		}
 	}
 
 	/**
-	 * Prunes old and excess 404 log rows so shared-hosting databases remain lean.
+	 * Prunes old and excess log rows so shared-hosting databases remain lean, and rebuilds the redirect list.
 	 *
 	 * @return void
 	 */
 	public static function run_daily_maintenance() {
 		self::prune_404_logs();
 		$stats = Settings::get_stats();
-		\VSA\SmartSeoSuite\Database\StatsRepository::prune( (int) $stats['retention_days'] );
+		StatsRepository::prune( (int) $stats['retention_days'] );
+		RedirectRepository::clear_cache();
 	}
 
 	/**
@@ -70,16 +80,8 @@ final class Cron {
 		$general        = Settings::get_general();
 		$retention_days = max( 1, absint( $general['monitor_404_retention_days'] ) );
 		$max_rows       = max( 100, absint( $general['monitor_404_max_rows'] ) );
-		$table_404      = $wpdb->prefix . 'vsa_seo_404_logs';
-
-		// Verify table exists before querying.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table_404 ) ) );
-		if ( $exists !== $table_404 ) {
-			return;
-		}
-
-		$cutoff = gmdate( 'Y-m-d H:i:s', time() - ( $retention_days * DAY_IN_SECONDS ) );
+		$table_404      = Log404Repository::table();
+		$cutoff         = gmdate( 'Y-m-d H:i:s', time() - ( $retention_days * DAY_IN_SECONDS ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query(

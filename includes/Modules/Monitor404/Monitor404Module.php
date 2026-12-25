@@ -52,42 +52,6 @@ final class Monitor404Module implements ModuleInterface {
 	}
 
 	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( '404 Monitor (Auto-Pruned)', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Lightweight aggregated 404 logger with one-click redirect creation and daily cron pruning for shared hosting.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'technical';
-	}
-
-	/**
-	 * Enabled by default.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return true;
-	}
-
-	/**
 	 * Boots 404 logging hook.
 	 *
 	 * @return void

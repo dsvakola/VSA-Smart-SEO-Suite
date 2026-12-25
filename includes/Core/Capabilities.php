@@ -22,26 +22,38 @@ final class Capabilities {
 	public static function get_all_capabilities() {
 		return array(
 			'vsa_seo_manage_options'   => array(
-				'label'       => __( 'Manage Plugin Settings & Modules', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Access General Settings, Titles & Meta, Sitemaps, Importer, and Role Manager.', 'vsa-smart-seo-suite' ),
+				'label'       => __( 'Change the settings', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Open every page of this plugin and change everything.', 'vsa-smart-seo-suite' ),
 			),
 			'vsa_seo_edit_advanced'    => array(
-				'label'       => __( 'Edit Advanced Post SEO & Schema', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Modify robots meta, canonical URLs, social cards, and per-post JSON-LD schema.', 'vsa-smart-seo-suite' ),
+				'label'       => __( 'Use the advanced SEO fields of a post', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Hide a post from search engines, and change its canonical address, social cards, schema and redirect.', 'vsa-smart-seo-suite' ),
 			),
 			'vsa_seo_manage_redirects' => array(
-				'label'       => __( 'Manage Redirections & 404 Monitor', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Create, edit, delete redirects and review or clear 404 logs.', 'vsa-smart-seo-suite' ),
+				'label'       => __( 'Manage redirects and the 404 Monitor', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Add, change and delete redirects, and see which missing pages were opened.', 'vsa-smart-seo-suite' ),
 			),
 			'vsa_seo_view_analytics'   => array(
-				'label'       => __( 'View Statistics & SEO Reports', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Inspect site statistics and sitewide SEO diagnostics.', 'vsa-smart-seo-suite' ),
+				'label'       => __( 'See the website statistics', 'vsa-smart-seo-suite' ),
+				'description' => __( 'See how many visitors the site has and what they read.', 'vsa-smart-seo-suite' ),
 			),
 			'vsa_seo_use_ai'           => array(
-				'label'       => __( 'Use Optional BYOK Content AI', 'vsa-smart-seo-suite' ),
-				'description' => __( 'Trigger AI title, meta description, FAQ, and outline suggestions in the editor.', 'vsa-smart-seo-suite' ),
+				'label'       => __( 'Use Content AI', 'vsa-smart-seo-suite' ),
+				'description' => __( 'Ask for suggestions in the editor. This uses the key of the site.', 'vsa-smart-seo-suite' ),
 			),
 		);
+	}
+
+	/**
+	 * Gives the standard roles their rights on a new installation. Later changes in the Role Manager are kept.
+	 *
+	 * @return void
+	 */
+	public static function maybe_register_defaults() {
+		$administrator = get_role( 'administrator' );
+		if ( $administrator && ! $administrator->has_cap( 'vsa_seo_manage_options' ) ) {
+			self::register_defaults();
+		}
 	}
 
 	/**
@@ -64,7 +76,6 @@ final class Capabilities {
 				'vsa_seo_view_analytics',
 				'vsa_seo_use_ai',
 			),
-			'author'        => array(),
 		);
 
 		foreach ( $defaults as $role_slug => $caps ) {

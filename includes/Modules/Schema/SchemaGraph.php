@@ -1,16 +1,18 @@
 <?php
 /**
- * Connected Schema.org @graph builder supporting 20+ free schema types and custom JSON-LD.
+ * Builds the schema of a page as one connected Schema.org graph.
  *
  * @package VSA\SmartSeoSuite\Modules\Schema
  */
 
 namespace VSA\SmartSeoSuite\Modules\Schema;
 
+use VSA\SmartSeoSuite\Core\PostImages;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Core\Variables;
 use VSA\SmartSeoSuite\Modules\Breadcrumbs\BreadcrumbsModule;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
+use VSA\SmartSeoSuite\Modules\TitlesMeta\TitlesMetaModule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -54,10 +56,12 @@ final class SchemaGraph {
 		);
 
 		// 3. BreadcrumbList node (when trail has items and not front page).
+		$has_breadcrumb = false;
 		if ( ! is_front_page() ) {
 			$trail = BreadcrumbsModule::get_trail();
 			if ( count( $trail ) > 1 ) {
-				$bc_items = array();
+				$has_breadcrumb = true;
+				$bc_items       = array();
 				foreach ( $trail as $idx => $crumb ) {
 					$item = array(
 						'@type'    => 'ListItem',
@@ -84,11 +88,12 @@ final class SchemaGraph {
 			'url'        => $current_url,
 			'name'       => wp_get_document_title(),
 			'isPartOf'   => array( '@id' => $website_id ),
-			'about'      => array( '@id' => $identity_id ),
 			'inLanguage' => get_bloginfo( 'language' ),
 		);
-
-		if ( ! is_front_page() ) {
+		if ( is_front_page() ) {
+			$webpage['about'] = array( '@id' => $identity_id );
+		}
+		if ( $has_breadcrumb ) {
 			$webpage['breadcrumb'] = array( '@id' => $current_url . '#breadcrumb' );
 		}
 
@@ -98,23 +103,18 @@ final class SchemaGraph {
 				$webpage['datePublished'] = get_the_date( DATE_W3C, $post );
 				$webpage['dateModified']  = get_the_modified_date( DATE_W3C, $post );
 
-				$thumb = get_the_post_thumbnail_url( $post, 'full' );
-				if ( $thumb ) {
+				$picture = PostImages::get_main( $post )['url'];
+				if ( '' !== $picture ) {
 					$webpage['primaryImageOfPage'] = array(
 						'@type' => 'ImageObject',
-						'url'   => $thumb,
+						'url'   => $picture,
 					);
 				}
 
 				$graph[] = $webpage;
 
-				// 5. Singular multi-schema nodes (zero limits, 100% free).
-				$schemas = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_SCHEMA, true ) );
-				if ( empty( $schemas ) || ! is_array( $schemas ) ) {
-					$schemas = self::get_default_schemas_for_post( $post );
-				}
-
-				foreach ( $schemas as $index => $entry ) {
+				// 5. What the page is about.
+				foreach ( self::get_schemas_for_post( $post ) as $index => $entry ) {
 					if ( ! is_array( $entry ) || empty( $entry['type'] ) ) {
 						continue;
 					}
@@ -150,13 +150,6 @@ final class SchemaGraph {
 			? ( '' !== trim( (string) $general['person_name'] ) ? $general['person_name'] : get_bloginfo( 'name' ) )
 			: ( '' !== trim( (string) $general['organization_name'] ) ? $general['organization_name'] : get_bloginfo( 'name' ) );
 
-		$same_as = array();
-		foreach ( array( 'social_facebook', 'social_twitter', 'social_youtube', 'social_linkedin' ) as $social_key ) {
-			if ( ! empty( $general[ $social_key ] ) ) {
-				$same_as[] = $general[ $social_key ];
-			}
-		}
-
 		$node = array(
 			'@type' => $is_person ? 'Person' : 'Organization',
 			'@id'   => $identity_id,
@@ -164,23 +157,59 @@ final class SchemaGraph {
 			'url'   => $home_url,
 		);
 
-		if ( ! empty( $general['organization_logo'] ) ) {
-			$logo_key          = $is_person ? 'image' : 'logo';
-			$node[ $logo_key ] = array(
+		// The logo of a theme is no picture of a person.
+		$logo = $is_person ? (string) $general['organization_logo'] : Settings::get_logo_url();
+		if ( '' !== $logo ) {
+			$node[ $is_person ? 'image' : 'logo' ] = array(
 				'@type' => 'ImageObject',
-				'url'   => $general['organization_logo'],
+				'url'   => $logo,
 			);
 		}
 
-		if ( ! empty( $same_as ) ) {
-			$node['sameAs'] = $same_as;
+		$profiles = Settings::get_profiles();
+		if ( $profiles ) {
+			$node['sameAs'] = $profiles;
 		}
 
 		return $node;
 	}
 
 	/**
-	 * Infers sensible default schema(s) when none are manually configured on a post.
+	 * Returns the schemas chosen for a post together with the default one. An FAQ or a video is an addition
+	 * to the article or product on the page, so the default is left out only if the same kind was chosen.
+	 *
+	 * @param \WP_Post $post Post object.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function get_schemas_for_post( \WP_Post $post ) {
+		$chosen = array();
+		$kinds  = array();
+		// The answers and texts typed for a password-protected post must stay hidden.
+		if ( ! post_password_required( $post ) ) {
+			foreach ( PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_SCHEMA, true ) ) as $entry ) {
+				if ( ! is_array( $entry ) || empty( $entry['type'] ) ) {
+					continue;
+				}
+				$chosen[] = $entry;
+				$kinds[]  = (string) $entry['type'];
+				if ( 'Custom' === $entry['type'] && isset( $entry['customJson'] ) ) {
+					$custom = PostMeta::decode_input( $entry['customJson'] );
+					$kinds  = array_merge( $kinds, isset( $custom['@type'] ) ? array_map( 'strval', (array) $custom['@type'] ) : array() );
+				}
+			}
+		}
+
+		foreach ( self::get_default_schemas_for_post( $post ) as $default ) {
+			$same = 'Article' === $default['type'] ? array( 'Article', 'BlogPosting', 'NewsArticle' ) : array( $default['type'], 'ProductGroup' );
+			if ( ! array_intersect( $same, $kinds ) ) {
+				array_unshift( $chosen, $default );
+			}
+		}
+		return $chosen;
+	}
+
+	/**
+	 * Returns the schema that suits the post type.
 	 *
 	 * @param \WP_Post $post Post object.
 	 * @return array<int, array<string, mixed>>
@@ -224,9 +253,9 @@ final class SchemaGraph {
 		$fields = isset( $entry['fields'] ) && is_array( $entry['fields'] ) ? $entry['fields'] : array();
 		$ctx    = array( 'post' => $post );
 
-		$title = ! empty( $fields['name'] ) ? Variables::replace( (string) $fields['name'], $ctx ) : get_the_title( $post );
+		$title = ! empty( $fields['name'] ) ? Variables::replace( (string) $fields['name'], $ctx ) : Variables::plain_title( $post );
 		$desc  = ! empty( $fields['description'] ) ? Variables::replace( (string) $fields['description'], $ctx ) : Variables::replace( '%excerpt%', $ctx );
-		$image = ! empty( $fields['image'] ) ? (string) $fields['image'] : (string) get_the_post_thumbnail_url( $post, 'full' );
+		$image = ! empty( $fields['image'] ) ? (string) $fields['image'] : PostImages::get_main( $post )['url'];
 
 		$author_user = get_userdata( (int) $post->post_author );
 		$author_name = $author_user instanceof \WP_User ? $author_user->display_name : get_bloginfo( 'name' );
@@ -278,16 +307,19 @@ final class SchemaGraph {
 			case 'Course':
 				return array_filter(
 					array(
-						'@type'       => 'Course',
-						'@id'         => $node_id,
-						'name'        => $title,
-						'description' => $desc,
-						'provider'    => array(
+						'@type'             => 'Course',
+						'@id'               => $node_id,
+						'name'              => $title,
+						'description'       => $desc,
+						'provider'          => array(
 							'@type' => 'Organization',
 							'name'  => ! empty( $fields['provider'] ) ? (string) $fields['provider'] : get_bloginfo( 'name' ),
 							'url'   => home_url( '/' ),
 						),
-						'courseMode'  => ! empty( $fields['courseMode'] ) ? (string) $fields['courseMode'] : 'online',
+						'hasCourseInstance' => array(
+							'@type'      => 'CourseInstance',
+							'courseMode' => ! empty( $fields['courseMode'] ) ? (string) $fields['courseMode'] : 'online',
+						),
 					)
 				);
 
@@ -305,31 +337,40 @@ final class SchemaGraph {
 				);
 
 			case 'Event':
-				$event = array(
+				$place = isset( $fields['location'] ) ? trim( (string) $fields['location'] ) : '';
+				$link  = preg_match( '#^https?://#i', $place ) ? $place : '';
+				// Without a venue, or with an address on the web, the event takes place online.
+				$online = '' === $place || '' !== $link || 'online' === strtolower( $place );
+				$event  = array(
 					'@type'               => 'Event',
 					'@id'                 => $node_id,
 					'name'                => $title,
 					'description'         => $desc,
-					'startDate'           => ! empty( $fields['startDate'] ) ? (string) $fields['startDate'] : get_the_date( DATE_W3C, $post ),
-					'eventAttendanceMode' => ! empty( $fields['attendanceMode'] ) ? (string) $fields['attendanceMode'] : 'https://schema.org/OnlineEventAttendanceMode',
+					'startDate'           => ! empty( $fields['startDate'] ) ? self::iso_date( $fields['startDate'] ) : get_the_date( DATE_W3C, $post ),
+					'eventAttendanceMode' => $online ? 'https://schema.org/OnlineEventAttendanceMode' : 'https://schema.org/OfflineEventAttendanceMode',
+					'location'            => $online
+						? array(
+							'@type' => 'VirtualLocation',
+							'url'   => '' !== $link ? $link : $current_url,
+						)
+						: array(
+							'@type'   => 'Place',
+							'name'    => $place,
+							'address' => array(
+								'@type'         => 'PostalAddress',
+								'streetAddress' => $place,
+							),
+						),
 					'organizer'           => array( '@id' => $identity_id ),
 				);
 				if ( ! empty( $fields['endDate'] ) ) {
-					$event['endDate'] = (string) $fields['endDate'];
+					$event['endDate'] = self::iso_date( $fields['endDate'] );
 				}
-				if ( ! empty( $fields['location'] ) ) {
-					$event['location'] = array(
-						'@type' => 'Place',
-						'name'  => (string) $fields['location'],
-					);
+				if ( '' !== $image ) {
+					$event['image'] = $image;
 				}
 				if ( isset( $fields['price'] ) && '' !== (string) $fields['price'] ) {
-					$event['offers'] = array(
-						'@type'         => 'Offer',
-						'price'         => (string) $fields['price'],
-						'priceCurrency' => ! empty( $fields['currency'] ) ? (string) $fields['currency'] : 'USD',
-						'url'           => $current_url,
-					);
+					$event['offers'] = self::offer_node( $fields, $current_url );
 				}
 				return $event;
 
@@ -359,19 +400,26 @@ final class SchemaGraph {
 				);
 
 			case 'FactCheck':
-				return array(
-					'@type'         => 'ClaimReview',
-					'@id'           => $node_id,
-					'url'           => $current_url,
-					'claimReviewed' => ! empty( $fields['claimReviewed'] ) ? (string) $fields['claimReviewed'] : $title,
-					'author'        => array( '@id' => $identity_id ),
-					'reviewRating'  => array(
-						'@type'         => 'Rating',
-						'ratingValue'   => ! empty( $fields['ratingValue'] ) ? (string) $fields['ratingValue'] : '5',
-						'bestRating'    => '5',
-						'worstRating'   => '1',
-						'alternateName' => ! empty( $fields['alternateName'] ) ? (string) $fields['alternateName'] : 'True',
-					),
+				$verdict = array();
+				if ( ! empty( $fields['ratingValue'] ) ) {
+					$verdict = array(
+						'ratingValue' => (string) $fields['ratingValue'],
+						'bestRating'  => '5',
+						'worstRating' => '1',
+					);
+				}
+				if ( ! empty( $fields['alternateName'] ) ) {
+					$verdict['alternateName'] = (string) $fields['alternateName'];
+				}
+				return array_filter(
+					array(
+						'@type'         => 'ClaimReview',
+						'@id'           => $node_id,
+						'url'           => $current_url,
+						'claimReviewed' => ! empty( $fields['claimReviewed'] ) ? (string) $fields['claimReviewed'] : $title,
+						'author'        => array( '@id' => $identity_id ),
+						'reviewRating'  => $verdict ? array( '@type' => 'Rating' ) + $verdict : null,
+					)
 				);
 
 			case 'HowTo':
@@ -389,13 +437,16 @@ final class SchemaGraph {
 						)
 					);
 				}
+				if ( empty( $steps ) ) {
+					return array();
+				}
 				return array_filter(
 					array(
 						'@type'       => 'HowTo',
 						'@id'         => $node_id,
 						'name'        => $title,
 						'description' => $desc,
-						'totalTime'   => ! empty( $fields['totalTime'] ) ? (string) $fields['totalTime'] : null,
+						'totalTime'   => self::iso_duration( $fields['totalTime'] ?? '' ),
 						'step'        => $steps,
 					)
 				);
@@ -408,7 +459,7 @@ final class SchemaGraph {
 						'title'              => $title,
 						'description'        => $desc,
 						'datePosted'         => get_the_date( 'Y-m-d', $post ),
-						'validThrough'       => ! empty( $fields['validThrough'] ) ? (string) $fields['validThrough'] : null,
+						'validThrough'       => ! empty( $fields['validThrough'] ) ? self::iso_date( $fields['validThrough'] ) : null,
 						'employmentType'     => ! empty( $fields['employmentType'] ) ? (string) $fields['employmentType'] : 'FULL_TIME',
 						'hiringOrganization' => array(
 							'@type' => 'Organization',
@@ -416,7 +467,10 @@ final class SchemaGraph {
 						),
 						'jobLocation'        => ! empty( $fields['location'] ) ? array(
 							'@type'   => 'Place',
-							'address' => (string) $fields['location'],
+							'address' => array(
+								'@type'           => 'PostalAddress',
+								'addressLocality' => (string) $fields['location'],
+							),
 						) : null,
 					)
 				);
@@ -450,19 +504,20 @@ final class SchemaGraph {
 							'@type' => 'Person',
 							'name'  => (string) $fields['director'],
 						) : null,
-						'dateCreated' => ! empty( $fields['dateCreated'] ) ? (string) $fields['dateCreated'] : null,
+						'dateCreated' => ! empty( $fields['dateCreated'] ) ? self::iso_date( $fields['dateCreated'] ) : null,
 						'image'       => '' !== $image ? $image : null,
 					)
 				);
 
 			case 'Music':
+				$is_group = ! empty( $fields['subtype'] ) && 'MusicGroup' === $fields['subtype'];
 				return array_filter(
 					array(
-						'@type'       => ! empty( $fields['subtype'] ) && 'MusicGroup' === $fields['subtype'] ? 'MusicGroup' : 'MusicRecording',
+						'@type'       => $is_group ? 'MusicGroup' : 'MusicRecording',
 						'@id'         => $node_id,
 						'name'        => $title,
 						'description' => $desc,
-						'byArtist'    => ! empty( $fields['artist'] ) ? array(
+						'byArtist'    => ! $is_group && ! empty( $fields['artist'] ) ? array(
 							'@type' => 'MusicGroup',
 							'name'  => (string) $fields['artist'],
 						) : null,
@@ -502,7 +557,22 @@ final class SchemaGraph {
 				);
 
 			case 'Product':
-				return self::build_product_node( $fields, $post, $current_url, $node_id, $title, $desc, $image );
+				$typed = self::read_product_fields( $fields, $post, $current_url );
+				// Google reports a product without a price and without ratings as an error.
+				if ( self::is_described_by_woocommerce( $post ) || ( ! isset( $typed['offers'] ) && ! isset( $typed['aggregateRating'] ) ) ) {
+					return array();
+				}
+				return $typed + array_filter(
+					array(
+						'@type'       => 'Product',
+						'@id'         => $node_id,
+						'name'        => $title,
+						'description' => $desc,
+						'url'         => $current_url,
+						'image'       => $image,
+						'brand'       => self::brand_node( get_bloginfo( 'name' ) ),
+					)
+				);
 
 			case 'Recipe':
 				return array_filter(
@@ -511,11 +581,19 @@ final class SchemaGraph {
 						'@id'                => $node_id,
 						'name'               => $title,
 						'description'        => $desc,
-						'prepTime'           => ! empty( $fields['prepTime'] ) ? (string) $fields['prepTime'] : null,
-						'cookTime'           => ! empty( $fields['cookTime'] ) ? (string) $fields['cookTime'] : null,
+						'prepTime'           => self::iso_duration( $fields['prepTime'] ?? '' ),
+						'cookTime'           => self::iso_duration( $fields['cookTime'] ?? '' ),
 						'recipeYield'        => ! empty( $fields['yield'] ) ? (string) $fields['yield'] : null,
-						'recipeIngredient'   => ! empty( $fields['ingredients'] ) ? array_filter( array_map( 'trim', explode( "\n", (string) $fields['ingredients'] ) ) ) : null,
-						'recipeInstructions' => ! empty( $fields['instructions'] ) ? (string) $fields['instructions'] : null,
+						'recipeIngredient'   => self::read_lines( $fields['ingredients'] ?? '' ),
+						'recipeInstructions' => array_map(
+							static function ( $line ) {
+								return array(
+									'@type' => 'HowToStep',
+									'text'  => $line,
+								);
+							},
+							self::read_lines( $fields['instructions'] ?? '' )
+						),
 						'image'              => '' !== $image ? $image : null,
 					)
 				);
@@ -529,7 +607,10 @@ final class SchemaGraph {
 						'servesCuisine' => ! empty( $fields['cuisine'] ) ? (string) $fields['cuisine'] : null,
 						'telephone'     => ! empty( $fields['telephone'] ) ? (string) $fields['telephone'] : null,
 						'priceRange'    => ! empty( $fields['priceRange'] ) ? (string) $fields['priceRange'] : null,
-						'address'       => ! empty( $fields['address'] ) ? (string) $fields['address'] : null,
+						'address'       => ! empty( $fields['address'] ) ? array(
+							'@type'         => 'PostalAddress',
+							'streetAddress' => (string) $fields['address'],
+						) : null,
 						'image'         => '' !== $image ? $image : null,
 					)
 				);
@@ -548,22 +629,19 @@ final class SchemaGraph {
 				);
 
 			case 'SoftwareApplication':
-				$soft = array(
-					'@type'               => 'SoftwareApplication',
-					'@id'                 => $node_id,
-					'name'                => $title,
-					'description'         => $desc,
-					'operatingSystem'     => ! empty( $fields['os'] ) ? (string) $fields['os'] : 'Windows, macOS, Linux, Web',
-					'applicationCategory' => ! empty( $fields['category'] ) ? (string) $fields['category'] : 'EducationalApplication',
+				return array_filter(
+					array(
+						'@type'               => 'SoftwareApplication',
+						'@id'                 => $node_id,
+						'name'                => $title,
+						'description'         => $desc,
+						'operatingSystem'     => (string) ( $fields['os'] ?? '' ),
+						'applicationCategory' => (string) ( $fields['category'] ?? '' ),
+						'offers'              => isset( $fields['price'] ) && '' !== (string) $fields['price'] ? self::offer_node( $fields, $current_url ) : null,
+						'aggregateRating'     => self::rating_node( $fields ),
+						'image'               => $image,
+					)
 				);
-				if ( isset( $fields['price'] ) && '' !== (string) $fields['price'] ) {
-					$soft['offers'] = array(
-						'@type'         => 'Offer',
-						'price'         => (string) $fields['price'],
-						'priceCurrency' => ! empty( $fields['currency'] ) ? (string) $fields['currency'] : 'USD',
-					);
-				}
-				return $soft;
 
 			case 'VideoObject':
 				return array_filter(
@@ -573,8 +651,8 @@ final class SchemaGraph {
 						'name'         => $title,
 						'description'  => $desc,
 						'thumbnailUrl' => ! empty( $fields['thumbnailUrl'] ) ? (string) $fields['thumbnailUrl'] : ( '' !== $image ? $image : null ),
-						'uploadDate'   => ! empty( $fields['uploadDate'] ) ? (string) $fields['uploadDate'] : get_the_date( DATE_W3C, $post ),
-						'duration'     => ! empty( $fields['duration'] ) ? (string) $fields['duration'] : null,
+						'uploadDate'   => ! empty( $fields['uploadDate'] ) ? self::iso_date( $fields['uploadDate'] ) : get_the_date( DATE_W3C, $post ),
+						'duration'     => self::iso_duration( $fields['duration'] ?? '', true ),
 						'contentUrl'   => ! empty( $fields['contentUrl'] ) ? (string) $fields['contentUrl'] : null,
 						'embedUrl'     => ! empty( $fields['embedUrl'] ) ? (string) $fields['embedUrl'] : null,
 					)
@@ -599,120 +677,225 @@ final class SchemaGraph {
 	}
 
 	/**
-	 * Builds Product schema with automatic WooCommerce data sync when present.
+	 * Whether WooCommerce prints the data of a product. It leaves out a product that has neither a price nor ratings.
 	 *
-	 * @param array<string, mixed> $fields      Manual overrides.
-	 * @param \WP_Post             $post        Post object.
-	 * @param string               $current_url URL.
-	 * @param string               $node_id     @id.
-	 * @param string               $title       Resolved title.
-	 * @param string               $desc        Resolved description.
-	 * @param string               $image       Image URL.
-	 * @return array<string, mixed>
+	 * @param \WP_Post $post Post.
+	 * @return bool
 	 */
-	private static function build_product_node( array $fields, \WP_Post $post, $current_url, $node_id, $title, $desc, $image ) {
-		$sku          = ! empty( $fields['sku'] ) ? (string) $fields['sku'] : '';
-		$price        = isset( $fields['price'] ) ? (string) $fields['price'] : '';
-		$currency     = ! empty( $fields['currency'] ) ? (string) $fields['currency'] : '';
-		$availability = ! empty( $fields['availability'] ) ? (string) $fields['availability'] : 'https://schema.org/InStock';
-		$brand        = ! empty( $fields['brand'] ) ? (string) $fields['brand'] : get_bloginfo( 'name' );
-		$rating_val   = ! empty( $fields['ratingValue'] ) ? (string) $fields['ratingValue'] : '';
-		$review_count = ! empty( $fields['reviewCount'] ) ? (int) $fields['reviewCount'] : 0;
-
-		if ( 'product' === $post->post_type && function_exists( 'wc_get_product' ) ) {
-			$product = wc_get_product( $post->ID );
-			if ( $product ) {
-				if ( '' === $sku ) {
-					$sku = (string) $product->get_sku();
-				}
-				if ( '' === $price ) {
-					$price = (string) $product->get_price();
-				}
-				if ( '' === $currency && function_exists( 'get_woocommerce_currency' ) ) {
-					$currency = (string) get_woocommerce_currency();
-				}
-				$availability = $product->is_in_stock() ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
-				if ( '' === $rating_val && $product->get_review_count() > 0 ) {
-					$rating_val   = (string) $product->get_average_rating();
-					$review_count = (int) $product->get_review_count();
-				}
-			}
-		}
-
-		if ( '' === $currency ) {
-			$currency = 'USD';
-		}
-
-		$node = array(
-			'@type'       => 'Product',
-			'@id'         => $node_id,
-			'name'        => $title,
-			'description' => $desc,
-			'brand'       => array(
-				'@type' => 'Brand',
-				'name'  => $brand,
-			),
-		);
-
-		if ( '' !== $sku ) {
-			$node['sku'] = $sku;
-		}
-		if ( '' !== $image ) {
-			$node['image'] = $image;
-		}
-		if ( '' !== $price ) {
-			$node['offers'] = array(
-				'@type'         => 'Offer',
-				'price'         => $price,
-				'priceCurrency' => $currency,
-				'availability'  => $availability,
-				'url'           => $current_url,
-			);
-		}
-		if ( '' !== $rating_val && $review_count > 0 ) {
-			$node['aggregateRating'] = array(
-				'@type'       => 'AggregateRating',
-				'ratingValue' => $rating_val,
-				'reviewCount' => $review_count,
-			);
-		}
-
-		return $node;
+	private static function is_described_by_woocommerce( \WP_Post $post ) {
+		$product = 'product' === $post->post_type && function_exists( 'wc_get_product' ) ? wc_get_product( $post->ID ) : null;
+		return $product && ( '' !== (string) $product->get_price() || $product->get_rating_count() > 0 );
 	}
 
 	/**
-	 * Resolves canonical or current request URL for @id anchoring.
+	 * Adds to the data of a WooCommerce product what WooCommerce does not know: what was typed in the SEO box, and
+	 * the name of the site as the brand if the product has none.
+	 *
+	 * @param array<string, mixed> $markup Data that WooCommerce has put together.
+	 * @param \WP_Post             $post   Product.
+	 * @return array<string, mixed>
+	 */
+	public static function complete_product( array $markup, \WP_Post $post ) {
+		$url    = self::get_current_url();
+		$markup = $markup + array( 'brand' => self::brand_node( get_bloginfo( 'name' ) ) );
+		foreach ( self::get_schemas_for_post( $post ) as $entry ) {
+			if ( 'Product' === $entry['type'] ) {
+				$typed = self::read_product_fields( (array) ( $entry['fields'] ?? array() ), $post, $url );
+				if ( isset( $typed['offers'] ) && ! empty( $markup['offers'][0]['availability'] ) && empty( $entry['fields']['availability'] ) ) {
+					$typed['offers']['availability'] = $markup['offers'][0]['availability'];
+				}
+				$markup = array_merge( $markup, $typed );
+			}
+		}
+		$markup['mainEntityOfPage'] = array( '@id' => $url . '#webpage' );
+		return $markup;
+	}
+
+	/**
+	 * Returns the data of a product that was typed in the SEO box.
+	 *
+	 * @param array<string, mixed> $fields      Fields of the form.
+	 * @param \WP_Post             $post        Post.
+	 * @param string               $current_url Address of the page.
+	 * @return array<string, mixed>
+	 */
+	private static function read_product_fields( array $fields, \WP_Post $post, $current_url ) {
+		$data = array();
+		foreach ( array( 'name', 'description', 'sku' ) as $key ) {
+			if ( ! empty( $fields[ $key ] ) ) {
+				$data[ $key ] = Variables::replace( (string) $fields[ $key ], array( 'post' => $post ) );
+			}
+		}
+		if ( ! empty( $fields['brand'] ) ) {
+			$data['brand'] = self::brand_node( (string) $fields['brand'] );
+		}
+		if ( isset( $fields['price'] ) && '' !== (string) $fields['price'] ) {
+			$data['offers']                 = self::offer_node( $fields, $current_url );
+			$data['offers']['availability'] = ! empty( $fields['availability'] ) ? (string) $fields['availability'] : 'https://schema.org/InStock';
+		}
+		$rating = self::rating_node( $fields );
+		if ( $rating ) {
+			$data['aggregateRating'] = $rating;
+		}
+		return $data;
+	}
+
+	/**
+	 * Builds a brand.
+	 *
+	 * @param string $name Name.
+	 * @return array<string, string>
+	 */
+	private static function brand_node( $name ) {
+		return array(
+			'@type' => 'Brand',
+			'name'  => $name,
+		);
+	}
+
+	/**
+	 * Builds an offer from a typed price.
+	 *
+	 * @param array<string, mixed> $fields Fields of the form.
+	 * @param string               $url    Address where the offer is found.
+	 * @return array<string, string>
+	 */
+	private static function offer_node( array $fields, $url ) {
+		return array(
+			'@type'         => 'Offer',
+			'price'         => (string) $fields['price'],
+			'priceCurrency' => ! empty( $fields['currency'] ) ? strtoupper( (string) $fields['currency'] ) : self::default_currency(),
+			'url'           => $url,
+		);
+	}
+
+	/**
+	 * Builds the average rating, or nothing if the rating or the number of ratings is missing.
+	 *
+	 * @param array<string, mixed> $fields Fields of the form.
+	 * @return array<string, mixed>
+	 */
+	private static function rating_node( array $fields ) {
+		$count = isset( $fields['reviewCount'] ) ? absint( $fields['reviewCount'] ) : 0;
+		if ( empty( $fields['ratingValue'] ) || $count < 1 ) {
+			return array();
+		}
+		return array(
+			'@type'       => 'AggregateRating',
+			'ratingValue' => (string) $fields['ratingValue'],
+			'reviewCount' => $count,
+		);
+	}
+
+	/**
+	 * Returns the currency of the shop, for prices typed without a currency.
+	 *
+	 * @return string
+	 */
+	private static function default_currency() {
+		return function_exists( 'get_woocommerce_currency' ) ? (string) get_woocommerce_currency() : 'USD';
+	}
+
+	/**
+	 * Writes a date typed by the user in the ISO 8601 form that search engines read. A time without a time
+	 * zone is a time in the time zone of the site.
+	 *
+	 * @param mixed $value Date typed by the user.
+	 * @return string
+	 */
+	private static function iso_date( $value ) {
+		$value = trim( (string) $value );
+		$date  = '' !== $value ? date_create( $value, wp_timezone() ) : false;
+		if ( ! $date ) {
+			return $value;
+		}
+		return $date->format( preg_match( '/\d:\d\d/', $value ) ? DATE_W3C : 'Y-m-d' );
+	}
+
+	/**
+	 * Writes a length of time typed by the user, such as "1 hour 30 minutes", in the ISO 8601 form that search
+	 * engines read. A number alone means minutes.
+	 *
+	 * @param mixed $value    Text typed by the user.
+	 * @param bool  $is_video Whether "5:30" means minutes and seconds instead of hours and minutes.
+	 * @return string Empty if the text names no length of time.
+	 */
+	private static function iso_duration( $value, $is_video = false ) {
+		$value = strtolower( trim( (string) $value ) );
+		if ( preg_match( '/^p(?=.)(?:\d+[ymwd])*(?:t(?:\d+(?:\.\d+)?[hms])+)?$/', $value ) ) {
+			return strtoupper( $value );
+		}
+
+		$seconds = 0;
+		if ( is_numeric( $value ) ) {
+			$seconds = 60 * (float) $value;
+		} elseif ( preg_match( '/^\d+(?::\d{1,2}){1,2}$/', $value ) ) {
+			$parts = array_map( 'intval', explode( ':', $value ) );
+			if ( 2 === count( $parts ) ) {
+				$parts = $is_video ? array( 0, $parts[0], $parts[1] ) : array( $parts[0], $parts[1], 0 );
+			}
+			$seconds = HOUR_IN_SECONDS * $parts[0] + MINUTE_IN_SECONDS * $parts[1] + $parts[2];
+		} else {
+			$units = array(
+				'd' => DAY_IN_SECONDS,
+				'h' => HOUR_IN_SECONDS,
+				'm' => MINUTE_IN_SECONDS,
+				's' => 1,
+			);
+			preg_match_all( '/(\d+(?:[.,]\d+)?)\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])/', $value, $found, PREG_SET_ORDER );
+			foreach ( $found as $part ) {
+				$unit     = substr( ltrim( $part[0], '0123456789., ' ), 0, 1 );
+				$seconds += (float) str_replace( ',', '.', $part[1] ) * $units[ $unit ];
+			}
+		}
+
+		$seconds = (int) round( $seconds );
+		if ( $seconds < 1 ) {
+			return '';
+		}
+		$days = intdiv( $seconds, DAY_IN_SECONDS );
+		$time = '';
+		foreach (
+			array(
+				'H' => intdiv( $seconds % DAY_IN_SECONDS, HOUR_IN_SECONDS ),
+				'M' => intdiv( $seconds % HOUR_IN_SECONDS, MINUTE_IN_SECONDS ),
+				'S' => $seconds % MINUTE_IN_SECONDS,
+			) as $unit => $count
+		) {
+			$time .= $count > 0 ? $count . $unit : '';
+		}
+		return 'P' . ( $days > 0 ? $days . 'D' : '' ) . ( '' !== $time ? 'T' . $time : '' );
+	}
+
+	/**
+	 * Splits a text into its lines, without empty lines, bullets and numbers of steps.
+	 *
+	 * @param mixed $text Text typed by the user.
+	 * @return array<int, string>
+	 */
+	private static function read_lines( $text ) {
+		$lines = array_map(
+			static function ( $line ) {
+				return trim( (string) preg_replace( '/^\s*(?:\d{1,2}[.)]\s+|[-*\x{2022}]\s+)/u', '', $line ) );
+			},
+			explode( "\n", (string) $text )
+		);
+		return array_values( array_diff( $lines, array( '' ) ) );
+	}
+
+	/**
+	 * Returns the address that anchors the nodes: the canonical URL, or else the requested address.
 	 *
 	 * @return string
 	 */
 	private static function get_current_url() {
-		if ( is_singular() ) {
-			$post = get_queried_object();
-			if ( $post instanceof \WP_Post ) {
-				$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_CANONICAL, true );
-				return '' !== $custom ? $custom : (string) get_permalink( $post );
-			}
-		}
-		if ( is_front_page() ) {
-			return trailingslashit( home_url( '/' ) );
+		$canonical = TitlesMetaModule::get_canonical_url();
+		if ( '' !== $canonical ) {
+			return $canonical;
 		}
 		if ( is_search() ) {
 			return get_search_link();
 		}
-		$is_paged = absint( get_query_var( 'paged' ) ) > 1;
-		if ( ! $is_paged && ( is_category() || is_tag() || is_tax() ) ) {
-			$link = get_term_link( get_queried_object() );
-			if ( ! is_wp_error( $link ) ) {
-				return $link;
-			}
-		}
-		if ( ! $is_paged && is_home() ) {
-			$blog_page_id = (int) get_option( 'page_for_posts' );
-			if ( $blog_page_id ) {
-				return (string) get_permalink( $blog_page_id );
-			}
-		}
-		// Same trailing slash rule as the canonical URL, so both name one address.
 		global $wp;
 		return home_url( user_trailingslashit( '/' . ( isset( $wp->request ) ? $wp->request : '' ) ) );
 	}

@@ -7,6 +7,8 @@
 
 namespace VSA\SmartSeoSuite\Core;
 
+use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -22,6 +24,29 @@ final class Settings {
 	public const OPTION_TITLES       = 'vsa_seo_titles';
 	public const OPTION_INTEGRATIONS = 'vsa_seo_integrations';
 	public const OPTION_SECRETS      = 'vsa_seo_secrets';
+
+	/**
+	 * AI models used when the site owner has not chosen one.
+	 */
+	public const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+	public const DEFAULT_OPENAI_MODEL = 'gpt-6-luna';
+
+	/**
+	 * Former defaults that the providers have switched off or will switch off. A site that saved one of them moves on
+	 * to the current default.
+	 */
+	private const RETIRED_MODELS = array( 'gemini-2.5-flash', 'gpt-4o-mini' );
+
+	/**
+	 * Start of the address of a profile, for owners who type only their name ("@name").
+	 */
+	private const PROFILE_BASES = array(
+		'social_facebook'  => 'https://www.facebook.com/',
+		'social_twitter'   => 'https://x.com/',
+		'social_instagram' => 'https://www.instagram.com/',
+		'social_youtube'   => 'https://www.youtube.com/@',
+		'social_linkedin'  => 'https://www.linkedin.com/company/',
+	);
 
 	/**
 	 * Integration keys stored in the separate, non-autoloaded secrets option.
@@ -86,8 +111,14 @@ final class Settings {
 			'person_name'                => '',
 			'social_facebook'            => '',
 			'social_twitter'             => '',
+			'social_instagram'           => '',
 			'social_youtube'             => '',
 			'social_linkedin'            => '',
+			'social_other'               => '',
+			'google_verification'        => '',
+			'bing_verification'          => '',
+			'yandex_verification'        => '',
+			'pinterest_verification'     => '',
 			'breadcrumbs_separator'      => '›',
 			'breadcrumbs_home_label'     => __( 'Home', 'vsa-smart-seo-suite' ),
 			'breadcrumbs_prefix'         => '',
@@ -151,9 +182,9 @@ final class Settings {
 		return array(
 			'ai_provider'    => 'gemini',
 			'gemini_api_key' => '',
-			'gemini_model'   => 'gemini-3.5-flash-lite',
+			'gemini_model'   => self::DEFAULT_GEMINI_MODEL,
 			'openai_api_key' => '',
-			'openai_model'   => 'gpt-4o-mini',
+			'openai_model'   => self::DEFAULT_OPENAI_MODEL,
 		);
 	}
 
@@ -217,7 +248,7 @@ final class Settings {
 			'respect_dnt'       => isset( $input['respect_dnt'] ) ? (bool) $input['respect_dnt'] : $cur['respect_dnt'],
 			'retention_days'    => isset( $input['retention_days'] ) ? max( 30, min( 1825, absint( $input['retention_days'] ) ) ) : $cur['retention_days'],
 		);
-		update_option( 'vsa_seo_stats_settings', $clean, false );
+		update_option( 'vsa_seo_stats_settings', $clean );
 		return self::get_stats();
 	}
 
@@ -256,13 +287,12 @@ final class Settings {
 		$cur   = self::get_audit();
 		$types = $cur['post_types'];
 		if ( isset( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
-			$public = array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) );
-			$types  = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), $public ) );
+			$types = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), PostMeta::get_post_types() ) );
 		}
 		$clean = array(
 			'auto_run'       => isset( $input['auto_run'] ) ? (bool) $input['auto_run'] : $cur['auto_run'],
 			'include_drafts' => isset( $input['include_drafts'] ) ? (bool) $input['include_drafts'] : $cur['include_drafts'],
-			'post_types'     => $types,
+			'post_types'     => $types ? $types : self::get_default_audit()['post_types'],
 			'allow_alt_fix'  => isset( $input['allow_alt_fix'] ) ? (bool) $input['allow_alt_fix'] : $cur['allow_alt_fix'],
 			'allow_desc_fix' => isset( $input['allow_desc_fix'] ) ? (bool) $input['allow_desc_fix'] : $cur['allow_desc_fix'],
 		);
@@ -315,8 +345,7 @@ final class Settings {
 
 		$types = $cur['post_types'];
 		if ( isset( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
-			$public = get_post_types( array( 'public' => true ), 'names' );
-			$types  = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), $public ) );
+			$types = array_values( array_intersect( array_map( 'sanitize_key', $input['post_types'] ), PostMeta::get_post_types() ) );
 		}
 
 		$clean = array(
@@ -328,7 +357,7 @@ final class Settings {
 			'excerpt_words' => isset( $input['excerpt_words'] ) ? max( 10, min( 120, absint( $input['excerpt_words'] ) ) ) : $cur['excerpt_words'],
 			'button_label'  => isset( $input['button_label'] ) ? sanitize_text_field( (string) $input['button_label'] ) : $cur['button_label'],
 			'show_image'    => isset( $input['show_image'] ) ? (bool) $input['show_image'] : $cur['show_image'],
-			'post_types'    => $types ? $types : array( 'post' ),
+			'post_types'    => $types ? $types : self::get_default_related()['post_types'],
 			'smart_404'     => isset( $input['smart_404'] ) ? (bool) $input['smart_404'] : (bool) $cur['smart_404'],
 			'heading_404'   => isset( $input['heading_404'] ) ? sanitize_text_field( (string) $input['heading_404'] ) : $cur['heading_404'],
 			'limit_404'     => isset( $input['limit_404'] ) ? max( 1, min( 12, absint( $input['limit_404'] ) ) ) : $cur['limit_404'],
@@ -337,7 +366,7 @@ final class Settings {
 		if ( '' === $clean['button_label'] ) {
 			$clean['button_label'] = __( 'Read More', 'vsa-smart-seo-suite' );
 		}
-		update_option( 'vsa_seo_related', $clean, false );
+		update_option( 'vsa_seo_related', $clean );
 		\VSA\SmartSeoSuite\Modules\RelatedPosts\RelatedPostsModule::flush_cache();
 		return self::get_related();
 	}
@@ -352,7 +381,55 @@ final class Settings {
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}
-		return wp_parse_args( $saved, self::get_default_general() );
+		$general = wp_parse_args( $saved, self::get_default_general() );
+		// WordPress keeps the site name with HTML entities, but this is plain text ("Smith & Sons").
+		$general['organization_name'] = Variables::decode( $general['organization_name'] );
+		return $general;
+	}
+
+	/**
+	 * Turns what was typed for a profile into its address: "@name", "name" and "facebook.com/name" are common.
+	 *
+	 * @param mixed  $value Address or name.
+	 * @param string $base  Start of the address for a name; without it, a name is dropped.
+	 * @return string
+	 */
+	private static function clean_profile( $value, $base = '' ) {
+		$value = trim( (string) $value );
+		if ( preg_match( '/^(?:@([\w.-]+)|([\w-]+))$/', $value, $name ) ) {
+			$value = '' !== $base ? $base . end( $name ) : '';
+		} elseif ( '' !== $value && ! preg_match( '~^[a-z]+:~i', $value ) ) {
+			$value = 'https://' . ltrim( $value, '/' );
+		}
+		return esc_url_raw( $value, array( 'http', 'https' ) );
+	}
+
+	/**
+	 * Returns the addresses of the owner's profiles on other websites.
+	 *
+	 * @return array<int, string>
+	 */
+	public static function get_profiles() {
+		$general  = self::get_general();
+		$profiles = array();
+		foreach ( array_keys( self::PROFILE_BASES ) as $field ) {
+			$profiles[] = (string) $general[ $field ];
+		}
+		return array_values( array_unique( array_filter( array_merge( $profiles, explode( "\n", (string) $general['social_other'] ) ) ) ) );
+	}
+
+	/**
+	 * Returns the address of the site logo: the one chosen in General Settings, else that of the theme, else the
+	 * site icon.
+	 *
+	 * @return string
+	 */
+	public static function get_logo_url() {
+		$logo = (string) self::get_general()['organization_logo'];
+		if ( '' === $logo ) {
+			$logo = (string) wp_get_attachment_image_url( (int) get_theme_mod( 'custom_logo' ), 'full' );
+		}
+		return '' !== $logo ? $logo : (string) get_site_icon_url();
 	}
 
 	/**
@@ -397,8 +474,11 @@ final class Settings {
 			}
 		}
 		$merged = wp_parse_args( array_merge( $saved, $secrets ), self::get_default_integrations() );
-		if ( isset( $merged['gemini_model'] ) && 'gemini-2.5-flash' === trim( (string) $merged['gemini_model'] ) ) {
-			$merged['gemini_model'] = 'gemini-3.5-flash-lite';
+		foreach ( array( 'gemini_model', 'openai_model' ) as $field ) {
+			$merged[ $field ] = trim( (string) $merged[ $field ] );
+			if ( '' === $merged[ $field ] || in_array( $merged[ $field ], self::RETIRED_MODELS, true ) ) {
+				$merged[ $field ] = self::get_default_integrations()[ $field ];
+			}
 		}
 		return $merged;
 	}
@@ -453,18 +533,19 @@ final class Settings {
 				: $current[ $field ];
 		}
 
-		$url_fields = array(
-			'organization_logo',
-			'social_facebook',
-			'social_twitter',
-			'social_youtube',
-			'social_linkedin',
-		);
+		$clean['organization_logo'] = isset( $input['organization_logo'] )
+			? esc_url_raw( (string) $input['organization_logo'] )
+			: $current['organization_logo'];
 
-		foreach ( $url_fields as $field ) {
-			$clean[ $field ] = isset( $input[ $field ] )
-				? esc_url_raw( (string) $input[ $field ] )
-				: $current[ $field ];
+		foreach ( self::PROFILE_BASES as $field => $base ) {
+			$clean[ $field ] = isset( $input[ $field ] ) ? self::clean_profile( $input[ $field ], $base ) : $current[ $field ];
+		}
+		$clean['social_other'] = isset( $input['social_other'] )
+			? implode( "\n", array_filter( array_map( array( __CLASS__, 'clean_profile' ), preg_split( '/\s+/', (string) $input['social_other'] ) ) ) )
+			: $current['social_other'];
+
+		foreach ( Verification::get_fields() as $field ) {
+			$clean[ $field ] = isset( $input[ $field ] ) ? Verification::clean_code( $input[ $field ] ) : $current[ $field ];
 		}
 
 		$bool_fields = array(
