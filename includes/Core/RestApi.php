@@ -561,7 +561,7 @@ final class RestApi {
 
 		$log_404_id = absint( $request->get_param( 'log_404_id' ) );
 		if ( $log_404_id > 0 ) {
-			Log404Repository::delete( $log_404_id );
+			Log404Repository::delete( array( $log_404_id ) );
 		}
 
 		return rest_ensure_response(
@@ -649,23 +649,24 @@ final class RestApi {
 	}
 
 	/**
-	 * Deletes one 404 entry or clears all 404 logs.
+	 * Deletes the 404 entries with the given IDs (separated by commas), or all entries.
 	 *
 	 * @param \WP_REST_Request $request Incoming request.
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function delete_404_logs( \WP_REST_Request $request ) {
 		if ( null !== $request->get_param( 'id' ) ) {
-			$id = absint( $request->get_param( 'id' ) );
-			if ( ! $id ) {
+			$ids = array_filter( wp_parse_id_list( $request->get_param( 'id' ) ) );
+			if ( ! $ids ) {
 				// Without this check a wrong ID would clear the whole log.
 				return new \WP_Error( 'vsa_seo_invalid_id', __( 'Invalid 404 log entry.', 'vsa-smart-seo-suite' ), array( 'status' => 400 ) );
 			}
-			Log404Repository::delete( $id );
+			$deleted = Log404Repository::delete( $ids );
 			return rest_ensure_response(
 				array(
 					'success' => true,
-					'message' => __( 'The entry has been deleted.', 'vsa-smart-seo-suite' ),
+					/* translators: %s: Number of entries. */
+					'message' => sprintf( _n( '%s entry has been deleted.', '%s entries have been deleted.', $deleted, 'vsa-smart-seo-suite' ), number_format_i18n( $deleted ) ),
 				)
 			);
 		}

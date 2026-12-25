@@ -34,6 +34,11 @@ defined( 'ABSPATH' ) || exit;
 final class Plugin {
 
 	/**
+	 * Option that exists while a request runs the upgrade tasks. Its value is the start time.
+	 */
+	private const OPTION_UPGRADE_LOCK = 'vsa_seo_upgrade_lock';
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var Plugin|null
@@ -127,10 +132,45 @@ final class Plugin {
 	 * @return void
 	 */
 	private static function maybe_upgrade() {
-		$stored = (string) get_option( 'vsa_seo_version', '' );
-		if ( VSA_SEO_VERSION === $stored ) {
+		if ( VSA_SEO_VERSION === get_option( 'vsa_seo_version' ) || ! self::lock_upgrade() ) {
 			return;
 		}
+
+		wp_cache_delete( 'alloptions', 'options' ); // Another request may have finished the work in the meantime.
+		$stored = (string) get_option( 'vsa_seo_version', '' );
+		if ( VSA_SEO_VERSION !== $stored ) {
+			self::upgrade( $stored );
+			update_option( 'vsa_seo_version', VSA_SEO_VERSION );
+		}
+		delete_option( self::OPTION_UPGRADE_LOCK );
+	}
+
+	/**
+	 * Lets only one request run the upgrade: on a slow server, more visitors come before it is finished.
+	 *
+	 * @return bool Whether it is this request.
+	 */
+	private static function lock_upgrade() {
+		global $wpdb;
+
+		$now = time();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		if ( $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %d, 'no')", $wpdb->options, self::OPTION_UPGRADE_LOCK, $now ) ) ) {
+			return true;
+		}
+		// A request that died never opens its lock, so another one may try again after five minutes.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		return (bool) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET option_value = %d WHERE option_name = %s AND option_value < %d', $wpdb->options, $now, self::OPTION_UPGRADE_LOCK, $now - 5 * MINUTE_IN_SECONDS ) );
+	}
+
+	/**
+	 * Brings the data of an earlier version up to date.
+	 *
+	 * @param string $stored Earlier version, or an empty string for a new installation.
+	 * @return void
+	 */
+	private static function upgrade( $stored ) {
+		global $wpdb;
 
 		if ( '' !== $stored && version_compare( $stored, '1.1.0', '<' ) ) {
 			// Authors no longer get Content AI access by default (it spends the site owner's API key).
@@ -159,23 +199,26 @@ final class Plugin {
 		if ( version_compare( $stored, '1.7.0', '<' ) ) {
 			// These settings are read on every page, so WordPress shall load them together with its own.
 			foreach ( array( 'vsa_seo_related', 'vsa_seo_stats_settings' ) as $option ) {
-				$value = get_option( $option, array() );
-				delete_option( $option );
-				add_option( $option, $value );
+				add_option( $option, array() );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$wpdb->update( $wpdb->options, array( 'autoload' => 'yes' ), array( 'option_name' => $option ) );
 			}
+			wp_cache_delete( 'alloptions', 'options' );
 		}
 
-		// Remove 404 log entries that are never real broken links (browser/crawler probes).
-		global $wpdb;
-		foreach ( array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/favicon', '/apple-touch-icon', '/.env', '/.git' ) as $probe ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE url LIKE %s', $wpdb->prefix . 'vsa_seo_404_logs', $wpdb->esc_like( $probe ) . '%' ) );
+		if ( version_compare( $stored, '1.7.1', '<' ) ) {
+			// Addresses that only bots and browsers ask for are no longer listed.
+			$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$wpdb->prepare(
+					'DELETE FROM %i WHERE url REGEXP %s',
+					$wpdb->prefix . 'vsa_seo_404_logs',
+					'^/([.]well-known/|[.]env|[.]git|apple-touch-icon|favicon|webshell|wp-config|wp-login|xmlrpc[.]php|(alfa|b374k|c99|eval-stdin|r57|shell|wso)[.]php$|prize/[0-9]+/?$)'
+				)
+			);
 		}
 
 		self::reset_rewrite_rules();
 		Settings::get_integrations(); // Triggers the one-time credential storage migration.
-
-		update_option( 'vsa_seo_version', VSA_SEO_VERSION );
 	}
 
 	/**

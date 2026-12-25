@@ -48,5 +48,5 @@ The file `readme.txt` holds the answers to common questions and the list of chan
 
 - Support: `softinquiry@vsa.edu.in`
 - Website: [https://vsa.edu.in/software/](https://vsa.edu.in/software/)
-- Privacy: [privacy-policy.md](privacy-policy.md)
+- Privacy: [privacy-policy.md](https://github.com/dsvakola/VSA-Smart-SEO-Suite/blob/main/privacy-policy.md)
 - License: [GPLv3 or later](https://www.gnu.org/licenses/gpl-3.0.html)

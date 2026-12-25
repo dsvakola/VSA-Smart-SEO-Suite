@@ -84,16 +84,8 @@ final class Monitor404Module implements ModuleInterface {
 			}
 		}
 
-		// Skip requests that are never real broken links (browser/crawler probes), unless a developer opts back in.
-		$probe_path = strtolower( (string) strtok( $path, '?' ) );
-		$ignored    = apply_filters(
-			'vsa_seo_404_ignored_prefixes',
-			array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/wp-admin', '/wp-content/', '/wp-includes/', '/.env', '/.git', '/cgi-bin/', '/favicon', '/apple-touch-icon', '/robots.txt', '/sitemap', '/ads.txt', '/phpmyadmin', '/wp-json' )
-		);
-		foreach ( (array) $ignored as $prefix ) {
-			if ( '' !== $prefix && 0 === strpos( $probe_path, $prefix ) ) {
-				return;
-			}
+		if ( ! empty( $general['monitor_404_ignore_bots'] ) && self::is_probe( (string) strtok( $path, '?' ) ) ) {
+			return;
 		}
 
 		$ref = isset( $_SERVER['HTTP_REFERER'] ) ? esc_url_raw( wp_unslash( $_SERVER['HTTP_REFERER'] ) ) : '';
@@ -107,5 +99,25 @@ final class Monitor404Module implements ModuleInterface {
 		if ( 1 === wp_rand( 1, 200 ) ) {
 			Cron::prune_404_logs();
 		}
+	}
+
+	/**
+	 * Tells whether an address is one that only bots and browsers ask for by themselves, so it is no broken link.
+	 *
+	 * @param string $path Path without the query string.
+	 * @return bool
+	 */
+	private static function is_probe( $path ) {
+		$path    = strtolower( $path );
+		$ignored = apply_filters(
+			'vsa_seo_404_ignored_prefixes',
+			array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/wp-admin', '/wp-config', '/wp-content/', '/wp-includes/', '/.env', '/.git', '/cgi-bin/', '/favicon', '/apple-touch-icon', '/robots.txt', '/sitemap', '/ads.txt', '/phpmyadmin', '/webshell', '/wp-json' )
+		);
+		foreach ( (array) $ignored as $prefix ) {
+			if ( '' !== $prefix && 0 === strpos( $path, $prefix ) ) {
+				return true;
+			}
+		}
+		return (bool) preg_match( '#^/(?:(?:alfa|b374k|c99|eval-stdin|r57|shell|wso)\.php|prize/\d+/?)$#', $path );
 	}
 }
