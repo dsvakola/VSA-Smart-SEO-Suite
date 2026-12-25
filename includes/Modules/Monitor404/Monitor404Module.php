@@ -26,8 +26,20 @@ final class Monitor404Module implements ModuleInterface {
 	 * @var array<int, string>
 	 */
 	private const IGNORED_EXTENSIONS = array(
-		'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico',
-		'css', 'js', 'map', 'woff', 'woff2', 'ttf', 'eot',
+		'jpg',
+		'jpeg',
+		'png',
+		'gif',
+		'webp',
+		'svg',
+		'ico',
+		'css',
+		'js',
+		'map',
+		'woff',
+		'woff2',
+		'ttf',
+		'eot',
 	);
 
 	/**
@@ -37,42 +49,6 @@ final class Monitor404Module implements ModuleInterface {
 	 */
 	public function get_id() {
 		return 'monitor_404';
-	}
-
-	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( '404 Monitor (Auto-Pruned)', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Lightweight aggregated 404 logger with one-click redirect creation and daily cron pruning for shared hosting.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'technical';
-	}
-
-	/**
-	 * Enabled by default.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return true;
 	}
 
 	/**

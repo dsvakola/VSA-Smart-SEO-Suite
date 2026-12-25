@@ -14,3 +14,6 @@
 .vsa-seo-related-btn:hover,.vsa-seo-related-btn:focus{filter:brightness(.92);color:#fff}
 @media (max-width:900px){.vsa-seo-related-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.vsa-seo-related-grid{grid-template-columns:1fr}}
+.vsa-seo-404{box-sizing:border-box;width:100%;max-width:1200px;margin:32px auto 48px;padding:0 20px}
+.vsa-seo-404 .vsa-seo-related{margin-top:32px}
+.vsa-seo-404-search{max-width:560px;margin:0 auto}

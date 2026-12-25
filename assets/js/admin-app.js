@@ -1,6 +1,7 @@
 (function () {
 	'use strict';
 
+	const { el: h, request, copyText } = window.VsaSeoCommon;
 	const cfg = window.vsaSeoAdminData || {};
 	const root = document.getElementById('vsa-seo-admin-root');
 	const wrap = document.querySelector('.vsa-seo-wrap');
@@ -12,6 +13,7 @@
 		return;
 	}
 
+	const NEW_REDIRECT = { id: 0, source_url: '', match_type: 'exact', destination_url: '', status_code: 301, status: 'active' };
 	const state = {
 		activeTab: wrap.getAttribute('data-active-tab') || 'dashboard',
 		filterCat: 'all',
@@ -24,22 +26,26 @@
 		statsReport: { loaded: false, loading: false, data: null, error: '' },
 		statsDays: 30,
 		audit: Object.assign({}, cfg.audit || {}),
-		auditUi: { summary: null, loading: false, running: false, stop: false, done: 0, mode: 'unscored', log: [], issues: null, issuesPage: 1, preview: null, busy: false, error: '' },
+		auditUi: { summary: null, loading: false, running: false, stop: false, done: 0, mode: 'unscored', log: [], issues: null, issuesPage: 1, preview: null, busy: false, error: '', failed: [] },
 		integrations: Object.assign({}, cfg.integrations || {}),
 		roles: cloneRoles(cfg.roles || {}),
 		indexnowKey: cfg.indexnowKey || '',
+		indexnowCheckedKey: '',
+		indexnowBlockedKey: '',
 		indexnowLog: Array.isArray(cfg.indexnowLog) ? cfg.indexnowLog : [],
 		indexnowUrls: '',
 		redirectsData: { items: [], total: 0, page: 1, pages: 1, loaded: false, search: '' },
-		redirectForm: { id: 0, source_url: '', match_type: 'exact', destination_url: '', status_code: 301, status: 'active' },
+		redirectForm: Object.assign({}, NEW_REDIRECT),
 		csvImportText: '',
 		logs404Data: { items: [], total: 0, page: 1, pages: 1, loaded: false, search: '', orderby: 'last_seen' },
 		quickRedirect: null,
 		wizardStep: 1,
 		importDetect: null,
-		importStatus: { running: false, progress: 0, message: '' },
-		isSaving: false,
-		lastFocusedInput: null
+		importStatus: { running: false, progress: 0, message: '', source: '' },
+		siteCheck: { items: null, loading: false, stale: true, error: '', showPassed: false },
+		wizardDone: Boolean(cfg.wizardDone),
+		savedModule: '',
+		isSaving: false
 	};
 
 	const snapshots = {
@@ -64,41 +70,6 @@
 		return out;
 	}
 
-	function h(tag, attrs, children) {
-		const node = document.createElement(tag);
-		if (attrs) {
-			Object.keys(attrs).forEach(function (key) {
-				const val = attrs[key];
-				if (key === 'className') {
-					node.className = val;
-				} else if (key === 'checked' || key === 'disabled' || key === 'selected' || key === 'hidden') {
-					node[key] = Boolean(val);
-				} else if (key.indexOf('on') === 0 && typeof val === 'function') {
-					node.addEventListener(key.slice(2).toLowerCase(), val);
-				} else if (val !== null && val !== undefined) {
-					node.setAttribute(key, String(val));
-				}
-			});
-		}
-		if (Array.isArray(children)) {
-			children.forEach(function (child) {
-				if (child === null || child === undefined || child === false) {
-					return;
-				}
-				if (typeof child === 'string' || typeof child === 'number') {
-					node.appendChild(document.createTextNode(String(child)));
-				} else {
-					node.appendChild(child);
-				}
-			});
-		} else if (typeof children === 'string' || typeof children === 'number') {
-			node.appendChild(document.createTextNode(String(children)));
-		} else if (children instanceof Node) {
-			node.appendChild(children);
-		}
-		return node;
-	}
-
 	function showNotice(message, isError) {
 		if (!banner || !bannerText) {
 			return;
@@ -115,48 +86,82 @@
 		});
 	}
 
-	function restUrl(endpoint) {
-		// Works with pretty permalinks (/wp-json/...) and plain ones (?rest_route=...).
-		return cfg.restUrl.indexOf('?') !== -1 ? cfg.restUrl + endpoint.replace('?', '&') : cfg.restUrl + endpoint;
+	function apiGet(endpoint) {
+		return request(cfg, 'GET', endpoint);
 	}
 
-	async function apiGet(endpoint) {
-		const res = await fetch(restUrl(endpoint), {
-			headers: { 'X-WP-Nonce': cfg.nonce }
-		});
-		const json = await res.json();
-		if (!res.ok) {
-			throw new Error((json && json.message) || cfg.i18n.error);
-		}
-		return json;
+	function apiDelete(endpoint) {
+		return request(cfg, 'DELETE', endpoint);
 	}
 
-	async function apiDelete(endpoint) {
-		const res = await fetch(restUrl(endpoint), {
-			method: 'DELETE',
-			headers: { 'X-WP-Nonce': cfg.nonce }
-		});
-		const json = await res.json();
-		if (!res.ok) {
-			throw new Error((json && json.message) || cfg.i18n.error);
-		}
-		return json;
+	function apiPost(endpoint, payload) {
+		return request(cfg, 'POST', endpoint, payload);
 	}
 
-	async function apiPost(endpoint, payload) {
-		const res = await fetch(restUrl(endpoint), {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-WP-Nonce': cfg.nonce
-			},
-			body: JSON.stringify(payload)
-		});
-		const json = await res.json();
-		if (!res.ok) {
-			throw new Error((json && json.message) || cfg.i18n.error);
+	/** Stores one section on the server and takes over the values that the server has cleaned. */
+	async function storeSection(section, data) {
+		const res = await apiPost('settings', { section: section, data: data || state[section] });
+		if (res && res.data) {
+			state[section] = Object.assign({}, res.data);
 		}
-		return json;
+		snapshots[section] = JSON.stringify(state[section]);
+		state.siteCheck.stale = true;
+		return res;
+	}
+
+	let optionQueue = Promise.resolve();
+
+	/**
+	 * Saves one option at once and returns whether that worked. What else was changed in its section stays unsaved.
+	 *
+	 * One request waits for the other, because two at the same time would overwrite each other on the server.
+	 */
+	function saveOption(section, key, value) {
+		optionQueue = optionQueue.then(async function () {
+			try {
+				const res = await apiPost('settings', { section: section, data: { [key]: value } });
+				const saved = JSON.parse(snapshots[section]);
+				saved[key] = res.data[key];
+				snapshots[section] = JSON.stringify(saved);
+				state[section][key] = res.data[key];
+				state.siteCheck.stale = true;
+				return true;
+			} catch (err) {
+				showNotice(err.message, true);
+				return false;
+			}
+		});
+		return optionQueue;
+	}
+
+	// These modules have their own entry in the menu, which only a new page load shows or hides.
+	const MODULES_IN_MENU = ['redirections', 'monitor_404', 'role_manager'];
+
+	/** Switches a module on or off at once. */
+	async function switchModule(id, isOn) {
+		if (await saveOption('modules', id, isOn)) {
+			state.savedModule = id;
+			if (MODULES_IN_MENU.indexOf(id) !== -1) {
+				window.location.reload();
+				return;
+			}
+		}
+		render();
+	}
+
+	/** Takes over settings that changed on the server, for example by an import, and keeps what was edited here. */
+	async function refreshSettings() {
+		const fresh = await apiGet('settings');
+		Object.keys(fresh).forEach(function (section) {
+			const before = JSON.parse(snapshots[section]);
+			const merged = {};
+			Object.keys(fresh[section]).forEach(function (key) {
+				const edited = JSON.stringify(state[section][key]) !== JSON.stringify(before[key]);
+				merged[key] = edited ? state[section][key] : fresh[section][key];
+			});
+			state[section] = merged;
+			snapshots[section] = JSON.stringify(fresh[section]);
+		});
 	}
 
 	async function saveSection(section) {
@@ -167,17 +172,10 @@
 		render();
 
 		try {
-			const res = await apiPost('settings', {
-				section: section,
-				data: state[section]
-			});
-			if (res && res.data) {
-				state[section] = Object.assign({}, res.data);
-			}
-			snapshots[section] = JSON.stringify(state[section]);
+			const res = await storeSection(section);
 			showNotice((res && res.message) || cfg.i18n.saved, false);
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		} finally {
 			state.isSaving = false;
 			render();
@@ -207,7 +205,7 @@
 			snapshots.roles = JSON.stringify(state.roles);
 			showNotice((res && res.message) || cfg.i18n.saved, false);
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		} finally {
 			state.isSaving = false;
 			render();
@@ -233,31 +231,278 @@
 			h('button', {
 				type: 'button',
 				className: 'button button-primary button-large',
+				'data-save': section,
 				disabled: state.isSaving || !dirty,
 				onClick: onSave
 			}, btnLabel)
 		);
 
-		return h('div', { className: 'vsa-seo-actions-bar' }, children);
+		return h('div', { className: 'vsa-seo-actions-bar' + (dirty ? ' is-dirty' : ''), 'data-save-bar': section }, children);
 	}
 
+	/** Says that a module is off, with a button for those who may switch it on. */
+	function moduleOffNotice(id, text) {
+		if (state.modules[id]) {
+			return null;
+		}
+		return h('div', { className: 'notice notice-warning inline', style: 'margin:0 0 16px;' }, [
+			h('p', null, [
+				text + ' ',
+				cfg.canManage ? h('button', {
+					type: 'button',
+					className: 'button button-small',
+					disabled: state.isSaving,
+					onClick: function () { switchModule(id, true); }
+				}, 'Switch On') : 'An administrator can switch it on.'
+			])
+		]);
+	}
+
+	/** One checkbox for every kind of content, for the settings that have a list of post types. */
+	function postTypeBoxes(section) {
+		return Object.keys(cfg.postTypes).map(function (type) {
+			return h('label', { className: 'vsa-seo-check is-inline' }, [
+				h('input', {
+					type: 'checkbox',
+					checked: state[section].post_types.indexOf(type) !== -1,
+					onChange: function (e) {
+						const chosen = state[section].post_types.filter(function (t) { return t !== type; });
+						if (e.target.checked) {
+							chosen.push(type);
+						}
+						// In a fixed order, so that a box that was ticked by mistake and cleared again is no change.
+						state[section].post_types = Object.keys(cfg.postTypes).filter(function (t) { return chosen.includes(t); });
+						updateSaveButtonState(section);
+					}
+				}),
+				cfg.postTypes[type]
+			]);
+		});
+	}
+
+	/**
+	 * A table that turns into a list on narrow screens, where every cell shows the name of its column.
+	 *
+	 * columns: [name, style, true if the cells hold long addresses that may be cut anywhere]
+	 */
+	function dataTable(columns, rows) {
+		rows.forEach(function (row) {
+			Array.from(row.cells).forEach(function (cell, i) {
+				if (cell.colSpan === 1) {
+					cell.setAttribute('data-label', columns[i][0]);
+					cell.classList.toggle('is-address', Boolean(columns[i][2]));
+				}
+			});
+		});
+		return h('div', { className: 'vsa-seo-table-wrap' }, [
+			h('table', { className: 'vsa-seo-table vsa-seo-table-stack' }, [
+				h('thead', null, [h('tr', null, columns.map(function (c) { return h('th', { style: c[1] || null }, c[0]); }))]),
+				h('tbody', null, rows)
+			])
+		]);
+	}
+
+	/** Buttons to move through a long list. */
+	function pager(list, goTo) {
+		const page = Number(list.page) || 1;
+		const pages = Number(list.pages) || 1;
+		if (pages < 2) {
+			return null;
+		}
+		return h('div', { className: 'vsa-seo-pager' }, [
+			h('button', { type: 'button', className: 'button', disabled: page <= 1, onClick: function () { goTo(page - 1); } }, 'Previous'),
+			h('span', { className: 'vsa-seo-help' }, 'Page ' + page + ' of ' + pages + ' \u00B7 ' + fmtNum(list.total) + ' entries'),
+			h('button', { type: 'button', className: 'button', disabled: page >= pages, onClick: function () { goTo(page + 1); } }, 'Next')
+		]);
+	}
+
+	/** Opens another tab of this page. */
+	function openTab(slug) {
+		const link = document.querySelector('.vsa-seo-tab[data-tab="' + slug + '"]');
+		if (link) {
+			link.click();
+			window.scrollTo({ top: 0 });
+		}
+	}
+
+	/** A button that opens a tab of this page or a screen of WordPress. */
+	function linkButton(link, isPrimary) {
+		const className = 'button ' + (isPrimary ? 'button-primary' : 'button-secondary');
+		return link.tab
+			? h('button', { type: 'button', className: className, onClick: function () { openTab(link.tab); } }, link.label)
+			: h('a', { href: link.url, className: className }, link.label);
+	}
+
+	/** Text that the user needs somewhere else, with a button to copy it. */
+	function copyBox(text) {
+		return h('div', { className: 'vsa-seo-copy-box' }, [
+			h('code', null, text),
+			h('button', {
+				type: 'button',
+				className: 'button button-small',
+				onClick: function (e) { copyText(text, e.currentTarget); }
+			}, 'Copy')
+		]);
+	}
+
+	async function completeWizard() {
+		const res = await apiPost('wizard/complete', {});
+		state.wizardDone = true;
+		return res;
+	}
+
+	function renderWelcomeCard() {
+		if (state.wizardDone) {
+			return null;
+		}
+		return h('section', { className: 'vsa-seo-panel vsa-seo-welcome' }, [
+			h('h2', null, 'Welcome! Start here'),
+			h('p', null, 'The plugin is already at work: your pages have titles, descriptions, social cards and a sitemap. The Setup Wizard asks a few questions about your site, so that search engines present it the way you want. It takes about two minutes, and you can change everything later.'),
+			h('div', { className: 'vsa-seo-button-row' }, [
+				linkButton({ label: 'Start the Setup Wizard', tab: 'wizard' }, true),
+				h('button', {
+					type: 'button',
+					className: 'button button-secondary',
+					onClick: async function () {
+						try {
+							await completeWizard();
+							render();
+						} catch (err) {
+							showNotice(err.message, true);
+						}
+					}
+				}, 'Skip')
+			])
+		]);
+	}
+
+	async function loadSiteCheck(payload) {
+		const check = state.siteCheck;
+		if (check.loading) {
+			return;
+		}
+		check.loading = true;
+		check.stale = false;
+		check.error = '';
+		drawSiteCheck();
+		try {
+			const res = await (payload ? apiPost('site-check', payload) : apiGet('site-check'));
+			check.items = res.items;
+		} catch (err) {
+			check.error = err.message;
+		}
+		check.loading = false;
+		drawSiteCheck();
+	}
+
+	/** Draws only this card again: nothing else may jump while the user is about to click on it. */
+	function drawSiteCheck() {
+		const card = document.getElementById('vsa-site-check');
+		if (card) {
+			card.replaceWith(renderSiteCheck());
+		}
+	}
+
+	function renderSiteCheck() {
+		const check = state.siteCheck;
+		const items = check.items || [];
+		const open = items.filter(function (item) { return item.status !== 'ok'; });
+		const passed = items.filter(function (item) { return item.status === 'ok'; });
+		const labels = { problem: 'Problem', todo: 'To do', tip: 'Tip' };
+		let chip = null;
+		if (check.items) {
+			chip = open.length
+				? h('span', { className: 'vsa-seo-status-chip is-open' }, open.length + ' to do')
+				: h('span', { className: 'vsa-seo-status-chip is-ready' }, 'All good');
+		}
+
+		return h('section', { className: 'vsa-seo-panel', id: 'vsa-site-check' }, [
+			h('div', { className: 'vsa-seo-panel-header' }, [
+				h('div', null, [
+					h('h2', null, ['Site Check ', chip]),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Looks for common mistakes that keep a website out of Google.')
+				]),
+				h('button', {
+					type: 'button',
+					className: 'button button-secondary',
+					disabled: check.loading,
+					onClick: function () { loadSiteCheck(); }
+				}, 'Check Again')
+			]),
+			check.error ? h('p', { className: 'vsa-seo-help' }, 'The check could not run: ' + check.error) : null,
+			!check.items && !check.error ? h('p', { className: 'vsa-seo-help' }, 'Checking your site\u2026') : null,
+			open.length ? h('ul', { className: 'vsa-seo-checks' }, open.map(function (item) {
+				return h('li', { className: 'is-' + item.status, 'data-check': item.id }, [
+					h('span', { className: 'vsa-seo-check-label' }, labels[item.status]),
+					h('div', null, [
+						h('strong', null, item.title),
+						h('p', null, item.text),
+						item.code ? copyBox(item.code) : null,
+						h('div', { className: 'vsa-seo-button-row' }, item.links.map(function (link, i) {
+							return linkButton(link, i === 0);
+						}).concat(item.status === 'tip' ? [h('button', {
+							type: 'button',
+							className: 'button button-secondary',
+							disabled: check.loading,
+							onClick: function () { loadSiteCheck({ id: item.id, done: true }); }
+						}, 'Already Done')] : []))
+					])
+				]);
+			})) : null,
+			passed.length ? h('details', {
+				className: 'vsa-seo-passed',
+				open: check.showPassed ? 'open' : null,
+				onToggle: function (e) { check.showPassed = e.currentTarget.open; }
+			}, [
+				h('summary', null, passed.length === 1 ? '1 check passed' : passed.length + ' checks passed'),
+				h('ul', null, passed.map(function (item) {
+					return h('li', { 'data-check': item.id }, [
+						h('span', { className: 'dashicons dashicons-yes', 'aria-hidden': 'true' }),
+						item.title,
+						item.id === 'submission' ? h('button', {
+							type: 'button',
+							className: 'button-link',
+							onClick: function () { loadSiteCheck({ id: item.id, done: false }); }
+						}, 'Undo') : null
+					]);
+				}))
+			]) : null
+		]);
+	}
+
+	// Where the settings of a module are.
+	const MODULE_TABS = {
+		titles_meta: 'titles',
+		schema: 'general',
+		breadcrumbs: 'general',
+		image_seo: 'general',
+		sitemap: 'sitemaps',
+		instant_indexing: 'sitemaps',
+		auto_audit: 'audit',
+		statistics: 'statistics',
+		related_posts: 'related',
+		redirections: 'redirections',
+		monitor_404: 'monitor404',
+		content_ai: 'integrations',
+		role_manager: 'roles'
+	};
+
 	function renderDashboardTab() {
+		if (state.siteCheck.stale) {
+			loadSiteCheck();
+		}
 		const categories = [
-			{ id: 'all', label: 'All Modules' },
-			{ id: 'on_page', label: 'On-Page SEO' },
-			{ id: 'technical', label: 'Technical & Schema' },
-			{ id: 'integrations', label: 'Integrations (Opt-In)' },
+			{ id: 'all', label: 'All' },
+			{ id: 'on_page', label: 'Your Content' },
+			{ id: 'technical', label: 'Search Engines & Visitors' },
+			{ id: 'integrations', label: 'Other Services' },
 			{ id: 'tools', label: 'Tools' }
 		];
 
-		const catalog = Array.isArray(cfg.catalog) ? cfg.catalog : [];
-		const filtered = catalog.filter(function (mod) {
+		const q = state.searchTerm.trim().toLowerCase();
+		const filtered = cfg.catalog.filter(function (mod) {
 			const matchCat = state.filterCat === 'all' || mod.category === state.filterCat;
-			const q = state.searchTerm.trim().toLowerCase();
-			const matchQuery = !q ||
-				mod.name.toLowerCase().indexOf(q) !== -1 ||
-				mod.description.toLowerCase().indexOf(q) !== -1;
-			return matchCat && matchQuery;
+			return matchCat && (mod.name + ' ' + mod.description).toLowerCase().indexOf(q) !== -1;
 		});
 
 		const filterBar = h('div', { className: 'vsa-seo-filter-bar' }, [
@@ -272,9 +517,11 @@
 				}, cat.label);
 			})),
 			h('input', {
+				id: 'vsa-module-search',
 				type: 'search',
 				className: 'vsa-seo-search-input',
-				placeholder: 'Filter modules...',
+				placeholder: 'Find a module...',
+				'aria-label': 'Find a module',
 				value: state.searchTerm,
 				onInput: function (e) {
 					state.searchTerm = e.target.value;
@@ -285,65 +532,87 @@
 
 		const grid = h('div', { className: 'vsa-seo-module-grid' }, filtered.map(function (mod) {
 			const enabled = Boolean(state.modules[mod.id]);
+			const tab = MODULE_TABS[mod.id];
 
 			return h('div', {
-				className: 'vsa-seo-module-card' + (enabled ? ' is-enabled' : '')
+				className: 'vsa-seo-module-card' + (enabled ? ' is-enabled' : ''),
+				'data-module': mod.id
 			}, [
 				h('div', { className: 'vsa-seo-module-top' }, [
 					h('div', null, [
 						h('h3', { className: 'vsa-seo-module-title' }, mod.name),
 						h('p', { className: 'vsa-seo-module-desc' }, mod.description)
 					]),
-					h('label', { className: 'vsa-seo-switch', 'aria-label': 'Toggle ' + mod.name }, [
+					h('label', { className: 'vsa-seo-switch' }, [
 						h('input', {
+							id: 'vsa-module-' + mod.id,
 							type: 'checkbox',
+							'aria-label': mod.name,
 							checked: enabled,
-							onChange: function (e) {
-								state.modules[mod.id] = e.target.checked;
-								render();
-							}
+							onChange: function (e) { switchModule(mod.id, e.target.checked); }
 						}),
 						h('span', { className: 'vsa-seo-slider' })
 					])
 				]),
 				h('div', { className: 'vsa-seo-module-meta' }, [
-					h('span', null, enabled ? 'Enabled' : 'Disabled'),
-					mod.ready ? null : h('span', { className: 'vsa-seo-status-chip is-planned' }, 'Coming soon')
+					h('span', null, (enabled ? 'On' : 'Off') + (state.savedModule === mod.id ? ' (saved)' : '')),
+					tab && document.querySelector('.vsa-seo-tab[data-tab="' + tab + '"]')
+						? h('button', { type: 'button', className: 'button-link', onClick: function () { openTab(tab); } }, 'Settings')
+						: null
 				])
 			]);
 		}));
 
-		return h('section', { className: 'vsa-seo-panel' }, [
-			h('div', { className: 'vsa-seo-panel-header' }, [
-				h('div', null, [
-					h('h2', null, 'Modular SEO Control Center'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Enable only the SEO capabilities your site needs. Zero locked features, zero paid tiers.')
-				])
-			]),
-			filterBar,
-			grid,
-			buildActionBar('modules', function () { saveSection('modules'); })
+		return h('div', { className: 'vsa-seo-stack' }, [
+			renderWelcomeCard(),
+			renderSiteCheck(),
+			h('section', { className: 'vsa-seo-panel' }, [
+				h('div', { className: 'vsa-seo-panel-header' }, [
+					h('div', null, [
+						h('h2', null, 'Modules'),
+						h('p', { className: 'vsa-seo-panel-desc' }, 'Every module does one job. Switch off what you do not need. A switch is saved at once.')
+					])
+				]),
+				filterBar,
+				filtered.length ? grid : h('p', { className: 'vsa-seo-help' }, 'No module matches this search.')
+			])
 		]);
 	}
 
-	function textField(section, key, label, help, type) {
+	function help(text) {
+		return text ? h('p', { className: 'vsa-seo-help' }, text) : null;
+	}
+
+	/** A link to a page outside of WordPress. */
+	function outLink(url, label) {
+		return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label);
+	}
+
+	/** options: help, type, placeholder, rows (makes a text area), clean (tidies the value when the field is left) */
+	function textField(section, key, label, options) {
 		const id = 'vsa-field-' + section + '-' + key;
+		const opt = options || {};
+		const value = state[section][key] || '';
+		const attrs = {
+			id: id,
+			placeholder: opt.placeholder || null,
+			onInput: function (e) {
+				state[section][key] = opt.type === 'number' ? Number(e.target.value) : e.target.value;
+				updateSaveButtonState(section);
+			},
+			onChange: opt.clean ? function (e) {
+				e.target.value = opt.clean(e.target.value);
+				state[section][key] = e.target.value;
+				updateSaveButtonState(section);
+			} : null
+		};
 		return h('div', { className: 'vsa-seo-field' }, [
 			h('label', { for: id }, label),
 			h('div', null, [
-				h('input', {
-					id: id,
-					type: type || 'text',
-					value: state[section][key] || '',
-					onFocus: function (e) {
-						state.lastFocusedInput = { section: section, key: key, el: e.target };
-					},
-					onInput: function (e) {
-						state[section][key] = type === 'number' ? Number(e.target.value) : e.target.value;
-						updateSaveButtonState(section);
-					}
-				}),
-				help ? h('p', { className: 'vsa-seo-help' }, help) : null
+				opt.rows
+					? h('textarea', Object.assign(attrs, { rows: opt.rows }), value)
+					: h('input', Object.assign(attrs, { type: opt.type || 'text', value: value })),
+				help(opt.help)
 			])
 		]);
 	}
@@ -353,7 +622,7 @@
 		return h('div', { className: 'vsa-seo-field' }, [
 			h('label', { for: id }, label),
 			h('div', null, [
-				h('label', { style: 'font-weight:400; display:flex; align-items:center; gap:8px;' }, [
+				h('label', { className: 'vsa-seo-check' }, [
 					h('input', {
 						id: id,
 						type: 'checkbox',
@@ -363,26 +632,49 @@
 							updateSaveButtonState(section);
 						}
 					}),
-					desc
+					h('span', null, desc)
 				])
 			])
 		]);
 	}
 
-	function mediaField(section, key, label, help) {
-		const id = 'vsa-media-' + section + '-' + key;
+	function selectField(section, key, label, choices, helpText) {
+		const id = 'vsa-field-' + section + '-' + key;
 		return h('div', { className: 'vsa-seo-field' }, [
 			h('label', { for: id }, label),
 			h('div', null, [
+				h('select', {
+					id: id,
+					onChange: function (e) {
+						state[section][key] = e.target.value;
+						render();
+					}
+				}, choices.map(function (choice) {
+					return h('option', { value: choice[0], selected: state[section][key] === choice[0] }, choice[1]);
+				})),
+				help(helpText)
+			])
+		]);
+	}
+
+	function mediaField(section, key, label, helpText) {
+		const id = 'vsa-media-' + section + '-' + key;
+		const value = state[section][key] || '';
+		return h('div', { className: 'vsa-seo-field' }, [
+			h('label', { for: id }, label),
+			h('div', null, [
+				value ? h('img', { src: value, alt: '', className: 'vsa-seo-media-preview' }) : null,
 				h('div', { className: 'vsa-seo-media-row' }, [
 					h('input', {
 						id: id,
 						type: 'url',
-						value: state[section][key] || '',
+						value: value,
+						placeholder: 'No image selected',
 						onInput: function (e) {
 							state[section][key] = e.target.value;
 							updateSaveButtonState(section);
-						}
+						},
+						onChange: function () { render(); }
 					}),
 					h('button', {
 						type: 'button',
@@ -392,8 +684,9 @@
 								return;
 							}
 							const frame = window.wp.media({
-								title: cfg.i18n.selectLogo,
+								title: cfg.i18n.selectImage,
 								button: { text: cfg.i18n.useImage },
+								library: { type: 'image' },
 								multiple: false
 							});
 							frame.on('select', function () {
@@ -405,18 +698,72 @@
 							});
 							frame.open();
 						}
-					}, 'Select Image')
+					}, 'Select Image'),
+					value ? h('button', {
+						type: 'button',
+						className: 'button button-link-delete',
+						onClick: function () {
+							state[section][key] = '';
+							render();
+						}
+					}, 'Remove') : null
 				]),
-				help ? h('p', { className: 'vsa-seo-help' }, help) : null
+				help(helpText)
 			])
 		]);
 	}
 
 	function updateSaveButtonState(section) {
-		const btn = root.querySelector('.vsa-seo-actions-bar .button-primary');
-		if (btn) {
-			btn.disabled = state.isSaving || !isSectionDirty(section);
+		const bar = root.querySelector('[data-save-bar="' + section + '"]');
+		if (bar) {
+			const dirty = isSectionDirty(section);
+			bar.classList.toggle('is-dirty', dirty);
+			bar.querySelector('[data-save]').disabled = state.isSaving || !dirty;
 		}
+	}
+
+	function siteTypeField() {
+		return selectField('general', 'site_type', 'This Site Is About', [
+			['organization', 'A business, school or other organization'],
+			['person', 'A person (blog, portfolio)']
+		]);
+	}
+
+	function siteNameField() {
+		return state.general.site_type === 'person'
+			? textField('general', 'person_name', 'Name of the Person', { help: 'Search engines show your site under this name.' })
+			: textField('general', 'organization_name', 'Name of the Organization', { help: 'Search engines show your site under this name.' });
+	}
+
+	function logoField() {
+		return mediaField('general', 'organization_logo', state.general.site_type === 'person' ? 'Photo or Logo' : 'Logo',
+			state.general.site_type === 'person' ? 'A photo of the person, or a logo.' : 'Leave this empty to use the logo of your theme or your site icon.');
+	}
+
+	/** The code alone, also when the whole tag was pasted. */
+	function verificationCode(text) {
+		const match = text.match(/\bcontent\s*=\s*["']?([^"'\s>]+)/i);
+		return (match ? match[1] : text).trim();
+	}
+
+	function googleCodeField() {
+		return textField('general', 'google_verification', 'Google Code', {
+			placeholder: 'Paste the code or the whole tag here',
+			clean: verificationCode,
+			help: h('span', null, [
+				'In ',
+				outLink('https://search.google.com/search-console', 'Google Search Console'),
+				', add your site as "URL prefix", choose "HTML tag" and copy the tag. Paste it here, save, and then press "Verify" at Google.'
+			])
+		});
+	}
+
+	function bingCodeField() {
+		return textField('general', 'bing_verification', 'Bing Code', {
+			placeholder: 'Paste the code or the whole tag here',
+			clean: verificationCode,
+			help: h('span', null, ['In ', outLink('https://www.bing.com/webmasters', 'Bing Webmaster Tools'), ', choose "HTML Meta Tag". If you use Google Search Console, Bing can also take your site over from there without a code.'])
+		});
 	}
 
 	function renderGeneralTab() {
@@ -424,137 +771,185 @@
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
 					h('h2', null, 'General Settings'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Configure site identity, breadcrumbs, image SEO fallbacks, sitemap limits, and database pruning.')
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Who is behind this site, the codes of Google and Bing, and the settings of the smaller modules.')
 				])
 			]),
 			h('div', { className: 'vsa-seo-form-grid' }, [
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Site Identity & Knowledge Graph'),
-					h('div', { className: 'vsa-seo-field' }, [
-						h('label', { for: 'vsa-site-type' }, 'Site Represents'),
-						h('select', {
-							id: 'vsa-site-type',
-							onChange: function (e) {
-								state.general.site_type = e.target.value;
-								render();
-							}
-						}, [
-							h('option', { value: 'organization', selected: state.general.site_type === 'organization' }, 'Organization / Academy / Business'),
-							h('option', { value: 'person', selected: state.general.site_type === 'person' }, 'Person / Personal Blog')
-						])
-					]),
-					state.general.site_type === 'organization'
-						? textField('general', 'organization_name', 'Organization Name', 'Displayed in Organization JSON-LD Schema.')
-						: textField('general', 'person_name', 'Person Name', 'Displayed in Person JSON-LD Schema.'),
-					mediaField('general', 'organization_logo', 'Site Logo URL', 'Recommended square or wide PNG/WebP for Schema.'),
-					textField('general', 'social_facebook', 'Facebook Page URL', '', 'url'),
-					textField('general', 'social_twitter', 'X / Twitter Profile URL', '', 'url'),
-					textField('general', 'social_youtube', 'YouTube Channel URL', '', 'url'),
-					textField('general', 'social_linkedin', 'LinkedIn Profile / Company URL', '', 'url')
+					h('h3', null, 'About Your Site'),
+					siteTypeField(),
+					siteNameField(),
+					logoField()
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Breadcrumbs & Image SEO'),
-					textField('general', 'breadcrumbs_separator', 'Breadcrumb Separator', 'Example: › or / or »'),
-					textField('general', 'breadcrumbs_home_label', 'Home Label'),
-					textField('general', 'breadcrumbs_prefix', 'Breadcrumb Prefix', 'Optional text displayed before Home.'),
-					checkboxField('general', 'breadcrumbs_show_current', 'Show Current Page', 'Append the active post or page title at the end of breadcrumbs.'),
-					checkboxField('general', 'image_auto_alt', 'Auto Image Alt Fallback', 'Fill empty image alt attributes at runtime using template below.'),
-					textField('general', 'image_alt_template', 'Alt Attribute Template', 'Supports %title%, %sitename%, %category%, %filename%.'),
-					checkboxField('general', 'image_auto_title', 'Auto Image Title Fallback', 'Fill empty image title attributes at runtime.'),
-					textField('general', 'image_title_template', 'Title Attribute Template')
+					h('h3', null, 'Your Profiles on Other Websites'),
+					help('They help Google to see that these profiles and this site belong together. The address or your name ("@name") is enough.'),
+					textField('general', 'social_facebook', 'Facebook', { placeholder: 'https://www.facebook.com/your-page' }),
+					textField('general', 'social_instagram', 'Instagram', { placeholder: '@your-name' }),
+					textField('general', 'social_twitter', 'X (Twitter)', { placeholder: '@your-name' }),
+					textField('general', 'social_youtube', 'YouTube', { placeholder: 'https://www.youtube.com/@your-channel' }),
+					textField('general', 'social_linkedin', 'LinkedIn', { placeholder: 'https://www.linkedin.com/company/your-company' }),
+					textField('general', 'social_other', 'Others', { rows: 2, help: 'One address per line.' })
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Performance, Shared Hosting & Privacy'),
-					textField('general', 'sitemap_items_per_page', 'URLs per Sitemap Page', '100 to 5000 (1000 recommended for shared cPanel hosting).', 'number'),
-					checkboxField('general', 'sitemap_include_images', 'Include Images in Sitemaps', 'Attach post image metadata inside XML sitemaps.'),
-					checkboxField('general', 'redirect_auto_post_slug', 'Auto-Redirect on Slug Change', 'Automatically create a 301 redirect when a published post slug changes.'),
-					checkboxField('general', 'monitor_404_ignore_assets', 'Ignore Static Assets in 404 Log', 'Skip missing .jpg/.png/.css/.js/.map requests to save database space.'),
-					textField('general', 'monitor_404_retention_days', '404 Log Retention (Days)', 'Daily cron removes 404 entries older than this.', 'number'),
-					textField('general', 'monitor_404_max_rows', '404 Log Max Rows', 'Upper row cap enforced daily so shared hosting DBs never bloat.', 'number'),
-					checkboxField('general', 'indexnow_auto_ping', 'Auto-Submit to IndexNow', 'Opt-in: notify IndexNow when posts are published or updated.'),
-					checkboxField('general', 'delete_data_on_uninstall', 'Remove Data on Uninstall', 'Delete all plugin tables, options, and post meta when the plugin is uninstalled.')
+					h('h3', null, 'Show Google and Bing That This Site Is Yours'),
+					help('Their free tools show how your site does in the search results. If your site is already verified there, leave these fields empty.'),
+					googleCodeField(),
+					bingCodeField(),
+					textField('general', 'pinterest_verification', 'Pinterest Code', { clean: verificationCode }),
+					textField('general', 'yandex_verification', 'Yandex Code', { clean: verificationCode })
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Breadcrumbs'),
+					moduleOffNotice('breadcrumbs', 'The Breadcrumbs module is off.'),
+					help('Breadcrumbs show visitors the way to a page. Add the Breadcrumbs block to your template, or put the shortcode [vsa_seo_breadcrumbs] where you want them.'),
+					textField('general', 'breadcrumbs_separator', 'Sign Between the Links', { help: 'For example \u203A or / or \u00BB' }),
+					textField('general', 'breadcrumbs_home_label', 'Name of the Home Page'),
+					textField('general', 'breadcrumbs_prefix', 'Text Before the Links', { help: 'Optional, for example "You are here:"' }),
+					checkboxField('general', 'breadcrumbs_show_current', 'Current Page', 'Show the title of the current page at the end.')
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Images'),
+					moduleOffNotice('image_seo', 'The Image SEO module is off, so these settings have no effect.'),
+					help('Alt text describes an image for search engines and for people who cannot see it.'),
+					checkboxField('general', 'image_auto_alt', 'Missing Alt Text', 'Add alt text to images that have none.'),
+					textField('general', 'image_alt_template', 'Alt Text', { help: 'You can use %title%, %sitename%, %category% and %filename%.' }),
+					checkboxField('general', 'image_auto_title', 'Missing Image Titles', 'Add a title to images that have none. Browsers show it when the mouse rests on the image.'),
+					textField('general', 'image_title_template', 'Image Title')
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Sitemaps, Redirects and 404 Monitor'),
+					checkboxField('general', 'sitemap_include_images', 'Images in Sitemaps', 'List the images of your posts in the sitemaps, so that they can appear in the image search.'),
+					textField('general', 'sitemap_items_per_page', 'Addresses per Sitemap', { type: 'number', help: '100 to 5000. The default of 1000 suits almost every site.' }),
+					checkboxField('general', 'redirect_auto_post_slug', 'Changed Addresses', 'When the address of a published post changes, send visitors from the old address to the new one.'),
+					checkboxField('general', 'monitor_404_ignore_assets', 'Missing Files', 'Do not list missing images, styles and scripts in the 404 Monitor.'),
+					textField('general', 'monitor_404_retention_days', 'Keep 404 Entries (Days)', { type: 'number', help: 'Older entries are deleted once a day.' }),
+					textField('general', 'monitor_404_max_rows', 'Most 404 Entries', { type: 'number', help: 'Keeps the database small. The oldest entries are deleted first.' })
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'When the Plugin Is Deleted'),
+					checkboxField('general', 'delete_data_on_uninstall', 'Remove All Data', 'Also delete all settings, SEO texts, redirects and statistics of this plugin. This cannot be undone.')
 				])
 			]),
 			buildActionBar('general', function () { saveSection('general'); })
 		]);
 	}
 
-	function variableButtons(section, key) {
-		const tags = Object.keys(cfg.variables || {});
-		return h('div', { className: 'vsa-seo-var-bar' }, tags.map(function (tag) {
-			return h('button', {
-				type: 'button',
-				className: 'vsa-seo-var-btn',
-				title: cfg.variables[tag],
-				onClick: function () {
-					const input = document.getElementById('vsa-field-' + section + '-' + key);
-					const cur = String(state[section][key] || '');
-					if (input && typeof input.selectionStart === 'number') {
-						const start = input.selectionStart;
-						const end = input.selectionEnd;
-						state[section][key] = cur.slice(0, start) + tag + cur.slice(end);
-						render();
-						const updated = document.getElementById('vsa-field-' + section + '-' + key);
-						if (updated) {
-							updated.focus();
-							updated.setSelectionRange(start + tag.length, start + tag.length);
-						}
-					} else {
-						state[section][key] = (cur ? cur + ' ' : '') + tag;
-						render();
-					}
-				}
-			}, tag);
-		}));
+	// The variables that make sense in each kind of title or description.
+	const TEMPLATE_VARIABLES = {
+		home: ['%sitename%', '%sitedesc%', '%sep%', '%currentyear%'],
+		post: ['%title%', '%excerpt%', '%sep%', '%sitename%', '%category%', '%tag%', '%author%', '%date%', '%modified%', '%currentyear%'],
+		page: ['%title%', '%excerpt%', '%sep%', '%sitename%', '%author%', '%modified%', '%currentyear%'],
+		category: ['%category%', '%excerpt%', '%sep%', '%sitename%', '%currentyear%'],
+		tag: ['%tag%', '%excerpt%', '%sep%', '%sitename%', '%currentyear%'],
+		author: ['%author%', '%sep%', '%sitename%'],
+		search: ['%searchphrase%', '%sep%', '%sitename%'],
+		not_found: ['%sep%', '%sitename%']
+	};
+
+	/** What a template gives on a real page of this site. */
+	function templateExample(key, kind) {
+		return window.VsaSeoAnalyzer.resolveVariables(state.titles[key], {
+			separator: state.titles.separator,
+			variables: cfg.examples[kind]
+		});
 	}
 
-	function templateField(key, label, isTextarea) {
+	function variableButtons(key, kind, isTitle) {
 		const id = 'vsa-field-titles-' + key;
+		return h('div', { className: 'vsa-seo-var-bar' }, [h('span', { className: 'vsa-seo-help' }, 'Insert:')].concat(
+			TEMPLATE_VARIABLES[kind].filter(function (tag) {
+				return !isTitle || tag !== '%excerpt%';
+			}).map(function (tag) {
+				return h('button', {
+					type: 'button',
+					className: 'vsa-seo-var-btn',
+					title: cfg.variables[tag],
+					onClick: function () {
+						const input = document.getElementById(id);
+						const at = input.selectionStart;
+						const text = String(state.titles[key] || '');
+						state.titles[key] = text.slice(0, at) + tag + text.slice(input.selectionEnd);
+						render();
+						const updated = document.getElementById(id);
+						updated.focus();
+						updated.setSelectionRange(at + tag.length, at + tag.length);
+					}
+				}, tag);
+			})
+		));
+	}
+
+	/** A title or description template with its variables and a live example. options: help, empty (shown for no text) */
+	function templateField(key, kind, label, options) {
+		const id = 'vsa-field-titles-' + key;
+		const opt = options || {};
+		const isTitle = key.slice(-6) === '_title';
+		const example = h('p', { className: 'vsa-seo-help vsa-seo-example', id: id + '-example', 'aria-live': 'polite' });
+		const showExample = function () {
+			const text = templateExample(key, kind);
+			example.replaceChildren(
+				h('strong', null, 'Example: '),
+				text || opt.empty || '(empty)'
+			);
+		};
+		showExample();
+		const attrs = {
+			id: id,
+			'aria-describedby': id + '-example',
+			onInput: function (e) {
+				state.titles[key] = e.target.value;
+				showExample();
+				updateSaveButtonState('titles');
+			}
+		};
 		return h('div', { className: 'vsa-seo-field' }, [
 			h('label', { for: id }, label),
 			h('div', null, [
-				isTextarea
-					? h('textarea', {
-						id: id,
-						rows: 2,
-						onInput: function (e) {
-							state.titles[key] = e.target.value;
-							updateSaveButtonState('titles');
-						}
-					}, state.titles[key] || '')
-					: h('input', {
-						id: id,
-						type: 'text',
-						value: state.titles[key] || '',
-						onInput: function (e) {
-							state.titles[key] = e.target.value;
-							updateSaveButtonState('titles');
-						}
-					}),
-				variableButtons('titles', key)
+				isTitle
+					? h('input', Object.assign(attrs, { type: 'text', value: state.titles[key] || '' }))
+					: h('textarea', Object.assign(attrs, { rows: 2 }), state.titles[key] || ''),
+				variableButtons(key, kind, isTitle),
+				example,
+				help(opt.help)
+			])
+		]);
+	}
+
+	/** A page that is the home page can have a text of its own, which goes before the one in the settings. */
+	function frontPageNotice(key, what) {
+		if (!cfg.frontPage || !cfg.frontPage[key]) {
+			return null;
+		}
+		return h('div', { className: 'notice notice-info inline', style: 'margin:0 0 16px;' }, [
+			h('p', null, [
+				'Your home page is the page "' + cfg.frontPage.title + '". It has a ' + what + ' of its own, and search engines get that one. ',
+				h('a', { href: cfg.frontPage.editUrl }, 'Edit the page')
 			])
 		]);
 	}
 
 	function renderTitlesTab() {
-		const separators = ['-', '|', '•', '›', '»', '/', '—'];
+		const separators = ['-', '|', '\u2022', '\u203A', '\u00BB', '/', '\u2014'];
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Titles, Meta & Social Cards'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Click any variable tag below an input to insert dynamic values into your global SEO templates.')
+					h('h2', null, 'Titles & Meta'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'These patterns give every page a title and a description for the search results. Words between % signs are filled in for each page. You can also write a text of its own for each post and page in the editor.')
 				])
 			]),
+			moduleOffNotice('titles_meta', 'The module "Titles, Descriptions & Social Sharing" is off, so these settings have no effect.'),
 			h('div', { className: 'vsa-seo-form-grid' }, [
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Global Separator & Homepage'),
+					h('h3', null, 'Home Page'),
 					h('div', { className: 'vsa-seo-field' }, [
-						h('label', null, 'Title Separator'),
+						h('label', null, 'Sign Between Title and Site Name'),
 						h('div', { className: 'vsa-seo-sep-group' }, separators.map(function (sep) {
 							return h('button', {
 								type: 'button',
 								className: 'vsa-seo-sep-btn' + (state.titles.separator === sep ? ' is-active' : ''),
+								'aria-pressed': String(state.titles.separator === sep),
 								onClick: function () {
 									state.titles.separator = sep;
 									render();
@@ -562,29 +957,47 @@
 							}, sep);
 						}))
 					]),
-					templateField('home_title', 'Homepage Title', false),
-					templateField('home_description', 'Homepage Meta Description', true)
+					templateField('home_title', 'home', 'Title of the Home Page'),
+					frontPageNotice('hasTitle', 'title'),
+					templateField('home_description', 'home', 'Description of the Home Page', {
+						empty: '(empty: the home page has no description yet)',
+						help: 'One or two sentences about what your site offers and for whom, up to about 155 characters.'
+					}),
+					frontPageNotice('hasDescription', 'description')
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
 					h('h3', null, 'Posts & Pages'),
-					templateField('post_title', 'Single Post Title', false),
-					templateField('post_description', 'Single Post Meta Description', true),
-					checkboxField('titles', 'post_noindex', 'Noindex Posts by Default', 'Discourage search engines from indexing Posts globally (not recommended).'),
-					templateField('page_title', 'Single Page Title', false),
-					templateField('page_description', 'Single Page Meta Description', true),
-					checkboxField('titles', 'page_noindex', 'Noindex Pages by Default', 'Discourage search engines from indexing Pages globally.')
+					templateField('post_title', 'post', 'Post Title'),
+					templateField('post_description', 'post', 'Post Description', { help: '%excerpt% is the excerpt of the post, or the beginning of its text.' }),
+					checkboxField('titles', 'post_noindex', 'Hide All Posts', 'Keep every post out of the search engines. Leave this off unless you have a reason.'),
+					templateField('page_title', 'page', 'Page Title'),
+					templateField('page_description', 'page', 'Page Description'),
+					checkboxField('titles', 'page_noindex', 'Hide All Pages', 'Keep every page out of the search engines. Leave this off unless you have a reason.'),
+					checkboxField('titles', 'utility_noindex', 'Hide Cart, Checkout, Account & Thank-You Pages', 'Recommended: nobody looks for these pages in a search engine. Applies to WooCommerce, and to pages whose address starts with "thanks" or "thank-you".')
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Taxonomies, Archives & Social Cards'),
-					templateField('category_title', 'Category Archive Title', false),
-					checkboxField('titles', 'category_noindex', 'Noindex Category Archives', 'Add noindex to category archives.'),
-					templateField('tag_title', 'Tag Archive Title', false),
-					checkboxField('titles', 'tag_noindex', 'Noindex Tag Archives', 'Recommended to avoid thin duplicate tag pages.'),
-					templateField('author_title', 'Author Archive Title', false),
-					checkboxField('titles', 'author_noindex', 'Noindex Author Archives', 'Recommended for single-author sites.'),
-					checkboxField('titles', 'og_enabled', 'Open Graph Meta Tags', 'Output Facebook / LinkedIn / WhatsApp Open Graph tags.'),
-					checkboxField('titles', 'twitter_enabled', 'X / Twitter Cards', 'Output Twitter Card meta tags.'),
-					mediaField('titles', 'default_social_image', 'Default Social Share Image', 'Used when a post has no featured image or custom social image.')
+					h('h3', null, 'Categories, Tags & Other Lists'),
+					templateField('category_title', 'category', 'Category Title'),
+					templateField('category_description', 'category', 'Category Description', {
+						empty: '(empty: the description of the category itself is used)'
+					}),
+					checkboxField('titles', 'category_noindex', 'Hide Category Pages', 'Keep the lists of your categories out of the search engines.'),
+					templateField('tag_title', 'tag', 'Tag Title'),
+					templateField('tag_description', 'tag', 'Tag Description', {
+						empty: '(empty: the description of the tag itself is used)'
+					}),
+					checkboxField('titles', 'tag_noindex', 'Hide Tag Pages', 'Recommended: tag pages mostly repeat what your other pages show.'),
+					templateField('author_title', 'author', 'Author Title'),
+					checkboxField('titles', 'author_noindex', 'Hide Author Pages', 'Recommended if one person writes all posts.'),
+					templateField('search_title', 'search', 'Title of the Search Page'),
+					templateField('not_found_title', 'not_found', 'Title of the "Not Found" Page')
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Shared Links'),
+					checkboxField('titles', 'og_enabled', 'Facebook, WhatsApp, LinkedIn', 'Show a title, a text and a picture when someone shares a link to your site.'),
+					checkboxField('titles', 'twitter_enabled', 'X (Twitter)', 'Show the same on X.'),
+					selectField('titles', 'twitter_card_type', 'Picture on X', [['summary_large_image', 'Large'], ['summary', 'Small']]),
+					mediaField('titles', 'default_social_image', 'Default Picture', 'For pages without a picture of their own. Best size: 1200 \u00D7 630 pixels. Leave this empty to use your logo.')
 				])
 			]),
 			buildActionBar('titles', function () { saveSection('titles'); })
@@ -603,7 +1016,29 @@
 	}
 
 	function fmtNum(n) {
-		return Number(n || 0).toLocaleString();
+		return Number(n || 0).toLocaleString('en');
+	}
+
+	/** Shows a time of the server, which is in UTC, in the time zone of the user. */
+	function localTime(utc) {
+		const date = new Date(String(utc || '').replace(' ', 'T') + 'Z');
+		return isNaN(date) ? '' : new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+	}
+
+	function downloadFile(name, text, type) {
+		const link = document.createElement('a');
+		link.href = URL.createObjectURL(new Blob([text], { type: type }));
+		link.download = name;
+		link.click();
+	}
+
+	/** Lets the user choose a file of a kind such as ".csv" and hands it over. */
+	function chooseFile(kind, onFile) {
+		const input = document.createElement('input');
+		input.type = 'file';
+		input.accept = kind;
+		input.addEventListener('change', function () { onFile(input.files[0]); });
+		input.click();
 	}
 
 	function decodePath(p) {
@@ -618,7 +1053,7 @@
 			const res = await apiGet('stats/report?days=' + state.statsDays);
 			state.statsReport = { loaded: true, loading: false, data: res, error: '' };
 		} catch (err) {
-			state.statsReport = { loaded: true, loading: false, data: null, error: err.message || cfg.i18n.error };
+			state.statsReport = { loaded: true, loading: false, data: null, error: err.message };
 		}
 		render();
 	}
@@ -719,27 +1154,26 @@
 
 		const ranges = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months']];
 
-		const settingsCard = h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
+		const settingsCard = !cfg.canManage ? null : h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
 			h('h3', null, 'Statistics Settings'),
 			h('div', { className: 'vsa-seo-field' }, [
 				h('label', null, 'Module'),
 				h('div', null, [
-					h('label', { style: 'font-weight:400;display:flex;align-items:center;gap:8px;' }, [
+					h('label', { className: 'vsa-seo-check' }, [
 						h('input', {
 							type: 'checkbox', checked: enabled,
 							onChange: function (e) {
-								state.modules.statistics = e.target.checked;
 								state.statsReport.loaded = false;
-								saveSection('modules');
+								switchModule('statistics', e.target.checked);
 							}
 						}),
-						enabled ? 'Counting visits is ON' : 'Counting visits is OFF (tick to switch on)'
+						'Count visits. If you switch this off, the numbers so far are kept.'
 					])
 				])
 			]),
 			checkboxField('stats', 'exclude_logged_in', 'Ignore Logged-in Users', 'Do not count your own visits or those of other logged-in users (recommended).'),
 			checkboxField('stats', 'respect_dnt', 'Respect "Do Not Track"', 'Skip visitors whose browser sends a Do Not Track signal.'),
-			textField('stats', 'retention_days', 'Keep Statistics For (days)', 'Older daily totals are deleted automatically. 30 to 1825 days; default 400.', 'number'),
+			textField('stats', 'retention_days', 'Keep Statistics (Days)', { type: 'number', help: 'Older numbers are deleted automatically. 30 to 1825 days.' }),
 			buildActionBar('stats', function () { saveSection('stats'); })
 		]);
 
@@ -764,12 +1198,11 @@
 					h('h3', null, 'Start counting your visitors'),
 					h('p', null, 'Switch on Website Statistics to see page views, unique visitors, your most-read pages, where visitors come from (Google, Bing, social media, other websites), their devices and browsers, and broken links (404) over time.'),
 					h('p', { className: 'vsa-seo-help' }, 'Privacy: no cookies, no IP addresses stored, nothing sent to other companies. Statistics start from the moment you switch it on.'),
-					h('button', {
+					cfg.canManage ? h('button', {
 						type: 'button', className: 'button button-primary',
-						onClick: function () { state.modules.statistics = true; state.statsReport.loaded = false; saveSection('modules'); }
-					}, 'Switch on Website Statistics')
-				]),
-				settingsCard
+						onClick: function () { switchModule('statistics', true); }
+					}, 'Switch On Website Statistics') : h('p', null, 'An administrator can switch it on.')
+				])
 			]);
 		}
 
@@ -806,22 +1239,17 @@
 
 			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
 				h('h3', null, 'Top Pages'),
-				(rep.pages || []).length ? h('div', { className: 'vsa-seo-table-wrap' }, [
-					h('table', { className: 'vsa-seo-table' }, [
-						h('thead', null, [h('tr', null, [h('th', null, 'Page'), h('th', { style: 'width:120px;' }, 'Views'), h('th', { style: 'width:90px;' }, 'Share')])]),
-						h('tbody', null, rep.pages.map(function (p) {
-							const share = s.views ? Math.round((p.hits / s.views) * 1000) / 10 : 0;
-							return h('tr', null, [
-								h('td', null, [
-									h('a', { href: site + p.item, target: '_blank', rel: 'noopener noreferrer' }, p.title || decodePath(p.item)),
-									p.title ? h('div', { className: 'vsa-seo-help' }, decodePath(p.item)) : null
-								]),
-								h('td', null, fmtNum(p.hits)),
-								h('td', null, share + '%')
-							]);
-						}))
-					])
-				]) : h('p', { className: 'vsa-seo-help' }, 'No page views yet in this period. Visits are counted from the moment the module is switched on.')
+				(rep.pages || []).length ? dataTable([['Page', '', true], ['Views', 'width:120px;'], ['Share', 'width:90px;']], rep.pages.map(function (p) {
+					const share = s.views ? Math.round((p.hits / s.views) * 1000) / 10 : 0;
+					return h('tr', null, [
+						h('td', null, [
+							h('a', { href: site + p.item, target: '_blank', rel: 'noopener noreferrer' }, p.title || decodePath(p.item)),
+							p.title ? h('div', { className: 'vsa-seo-help' }, decodePath(p.item)) : null
+						]),
+						h('td', null, fmtNum(p.hits)),
+						h('td', null, share + '%')
+					]);
+				})) : h('p', { className: 'vsa-seo-help' }, 'No page views yet in this period. Visits are counted from the moment the module is switched on.')
 			]));
 
 			body.push(h('div', { className: 'vsa-seo-stats-grid' }, [
@@ -861,7 +1289,7 @@
 			ui.issues = await apiGet('audit/issues?page=' + ui.issuesPage);
 			ui.error = '';
 		} catch (err) {
-			ui.error = err.message || cfg.i18n.error;
+			ui.error = err.message;
 		}
 		ui.loading = false;
 		ui.loaded = true;
@@ -876,10 +1304,12 @@
 		ui.done = 0;
 		ui.mode = mode;
 		ui.log = [];
+		ui.failed = [];
 		ui.error = '';
+		let failure = '';
 		render();
 		try {
-			await window.VsaSeoAudit.run({ restUrl: cfg.restUrl, nonce: cfg.nonce }, {
+			await window.VsaSeoAudit.run(cfg, {
 				mode: mode,
 				shouldStop: function () { return ui.stop; },
 				onItem: function (item, saved) {
@@ -887,16 +1317,24 @@
 					ui.log.unshift({ title: item.title || '(no title)', score: saved ? saved.score : 0, missing: saved ? saved.missingAlt : 0 });
 					ui.log = ui.log.slice(0, 8);
 					if (ui.done % 5 === 0) { render(); }
+				},
+				onFail: function (info) {
+					ui.failed.push(info);
+					render();
 				}
 			});
 		} catch (err) {
-			ui.error = err.message || cfg.i18n.error;
+			failure = err.message;
 		}
 		ui.running = false;
 		ui.loaded = false;
 		ui.loading = false;
 		await loadAuditData();
-		showNotice('Audit finished: ' + ui.done + ' item(s) checked.', false);
+		if (failure) {
+			showNotice('The audit stopped after ' + ui.done + ' item(s): ' + failure, true);
+		} else {
+			showNotice((ui.stop ? 'Audit stopped: ' : 'Audit finished: ') + ui.done + ' item(s) checked.', false);
+		}
 	}
 
 	async function auditFix(ids, dryRun) {
@@ -916,7 +1354,7 @@
 				await loadAuditData();
 			}
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		}
 		ui.busy = false;
 		render();
@@ -933,7 +1371,7 @@
 			ui.loading = false;
 			await loadAuditData();
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		}
 		ui.busy = false;
 		render();
@@ -942,7 +1380,6 @@
 	function renderAuditTab() {
 		const ui = state.auditUi;
 		const enabled = Boolean(state.modules.auto_audit);
-		const a = state.audit;
 		if (enabled && !ui.loaded && !ui.loading && !ui.running) {
 			loadAuditData();
 		}
@@ -953,44 +1390,28 @@
 			])
 		]);
 
-		const typeBoxes = (cfg.postTypes || []).map(function (pt) {
-			return h('label', { style: 'font-weight:400;display:inline-flex;align-items:center;gap:6px;margin-right:14px;' }, [
-				h('input', {
-					type: 'checkbox', checked: (a.post_types || []).indexOf(pt) !== -1,
-					onChange: function (e) {
-						const set = (a.post_types || []).filter(function (x) { return x !== pt; });
-						if (e.target.checked) { set.push(pt); }
-						a.post_types = set;
-						updateSaveButtonState('audit');
-					}
-				}),
-				pt
-			]);
-		});
-
 		const settingsCard = h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
 			h('h3', null, 'Audit Settings'),
 			h('div', { className: 'vsa-seo-field' }, [
 				h('label', null, 'Module'),
 				h('div', null, [
-					h('label', { style: 'font-weight:400;display:flex;align-items:center;gap:8px;' }, [
+					h('label', { className: 'vsa-seo-check' }, [
 						h('input', {
 							type: 'checkbox', checked: enabled,
 							onChange: function (e) {
-								state.modules.auto_audit = e.target.checked;
 								ui.loaded = false;
-								saveSection('modules');
+								switchModule('auto_audit', e.target.checked);
 							}
 						}),
-						enabled ? 'Auto SEO Audit is ON' : 'Auto SEO Audit is OFF (tick to switch on)'
+						'Use the Auto SEO Audit. If you switch this off, the scores so far are kept.'
 					])
 				])
 			]),
-			h('div', { className: 'vsa-seo-field' }, [h('label', null, 'Check These Content Types'), h('div', null, typeBoxes)]),
+			h('div', { className: 'vsa-seo-field' }, [h('label', null, 'Check These Content Types'), h('div', null, postTypeBoxes('audit'))]),
 			checkboxField('audit', 'include_drafts', 'Include Drafts', 'Also audit drafts, pending and scheduled items, not only published ones.'),
-			checkboxField('audit', 'auto_run', 'Score Automatically', 'When you open the Posts or Pages list, any "N/A" score shown on that screen is calculated in the background. No edits are made.'),
-			checkboxField('audit', 'allow_alt_fix', 'Allow Alt Text Fixes', 'OFF by default. When ticked, you can add missing alt text to featured and embedded images. Each change is previewed first and can be undone.'),
-			checkboxField('audit', 'allow_desc_fix', 'Allow Meta Description Fixes', 'OFF by default. When ticked, you can fill an EMPTY meta description from the excerpt or opening text. Existing descriptions are never changed.'),
+			checkboxField('audit', 'auto_run', 'Score Automatically', 'Fill in missing scores in the background when you open the list of posts or pages, or a post in the editor. Only the score is stored. Your content is not changed.'),
+			checkboxField('audit', 'allow_alt_fix', 'Allow Alt Text Fixes', 'Lets you add missing alt text with one click. You can look at the changes before, and undo them after.'),
+			checkboxField('audit', 'allow_desc_fix', 'Allow Meta Description Fixes', 'Lets you fill in missing descriptions from the excerpt or the beginning of the text. Descriptions that you have written are never changed.'),
 			buildActionBar('audit', function () { saveSection('audit'); })
 		]);
 
@@ -999,10 +1420,9 @@
 				header,
 				h('div', { className: 'vsa-seo-section-card' }, [
 					h('h3', null, 'Check all your posts and pages at once'),
-					h('p', null, 'Switch on the audit to fill in the "N/A" scores in your Posts list and to list images that are missing alt text. Fixing anything is a separate, optional step that you control.'),
-					h('button', { type: 'button', className: 'button button-primary', onClick: function () { state.modules.auto_audit = true; ui.loaded = false; saveSection('modules'); } }, 'Switch on Auto SEO Audit')
-				]),
-				settingsCard
+					h('p', null, 'The audit gives an SEO score to the posts that you wrote before you had this plugin, and lists images without alt text. It does not change your content. Fixing something is a separate step that you control.'),
+					h('button', { type: 'button', className: 'button button-primary', onClick: function () { switchModule('auto_audit', true); } }, 'Switch On Auto SEO Audit')
+				])
 			]);
 		}
 
@@ -1015,7 +1435,7 @@
 			body.push(h('div', { className: 'vsa-seo-stats-cards' }, [
 				statsCard('Posts and Pages', sm.total, null, '#1d4ed8', 'Included in the audit'),
 				statsCard('With a Score', sm.scored, null, '#15803d', 'Already scored'),
-				statsCard('Showing N/A', sm.unscored, null, '#b45309', 'Not scored yet'),
+				statsCard('Without a Score', sm.unscored, null, '#b45309', 'Not scored yet'),
 				statsCard('With Missing Alt Text', sm.alt_posts, null, '#b91c1c', 'Found by the last audit')
 			]));
 		}
@@ -1025,8 +1445,8 @@
 			h('h3', null, 'Run the Audit'),
 			h('p', { className: 'vsa-seo-help' }, 'Keep this page open while it runs. Posts are checked a few at a time, so your site stays fast. You can stop at any time and continue later.'),
 			h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;' }, [
-				h('button', { type: 'button', className: 'button button-primary', disabled: ui.running, onClick: function () { startAudit('unscored'); } }, 'Audit posts showing N/A' + (sm ? ' (' + sm.unscored + ')' : '')),
-				h('button', { type: 'button', className: 'button button-secondary', disabled: ui.running, onClick: function () { startAudit('all'); } }, 'Re-score everything'),
+				h('button', { type: 'button', className: 'button button-primary', disabled: ui.running, onClick: function () { startAudit('unscored'); } }, 'Score New Posts' + (sm ? ' (' + fmtNum(sm.unscored) + ')' : '')),
+				h('button', { type: 'button', className: 'button button-secondary', disabled: ui.running, onClick: function () { startAudit('all'); } }, 'Score Everything Again'),
 				ui.running ? h('button', { type: 'button', className: 'button', onClick: function () { ui.stop = true; render(); } }, ui.stop ? 'Stopping...' : 'Stop') : null
 			]),
 			ui.running ? h('div', null, [
@@ -1036,7 +1456,18 @@
 			ui.log.length ? h('ul', { className: 'vsa-seo-audit-log' }, ui.log.map(function (l) {
 				return h('li', null, l.title + ' \u2014 ' + (l.score ? l.score + ' / 100' : 'no score (empty)') + (l.missing ? ' \u00B7 ' + l.missing + ' image(s) without alt text' : ''));
 			})) : null,
-			h('p', { className: 'vsa-seo-help' }, 'Posts with no focus keyword score low because that check fails. Use Import & Export to bring over keywords from your previous SEO plugin, or set one in the editor.')
+			ui.failed.length ? h('div', { className: 'notice notice-warning inline', style: 'margin:10px 0;' }, [
+				h('p', null, ui.failed.length + ' item(s) could not be scored and were skipped. Open them in the editor: the score is filled in when the post is opened.'),
+				h('ul', { className: 'vsa-seo-audit-log' }, ui.failed.map(function (f) {
+					return h('li', null, [h('a', { href: f.editLink, target: '_blank', rel: 'noopener noreferrer' }, f.title || ('Post #' + f.id)), ' \u2014 ' + f.reason]);
+				}))
+			]) : null,
+			sm && sm.scored && !ui.running ? h('p', null, ['Which ones need work? See the lists, sorted by score: '].concat(
+				state.audit.post_types.filter(function (type) { return cfg.postTypes[type]; }).map(function (type, i) {
+					return h('span', null, [i ? ', ' : '', h('a', { href: cfg.listUrl + '?post_type=' + type + '&orderby=vsa_seo_score&order=asc' }, cfg.postTypes[type])]);
+				})
+			)) : null,
+			h('p', { className: 'vsa-seo-help' }, 'A post without a focus keyword gets a low score, because many checks need one. Choose it in the editor, or use Import & Export to bring over the keywords of your previous SEO plugin.')
 		]));
 
 		const canFix = Boolean(state.audit.allow_alt_fix || state.audit.allow_desc_fix);
@@ -1046,29 +1477,22 @@
 			body.push(h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
 				h('h3', null, 'Images Without Alt Text'),
 				iss.items.length ? null : h('p', { className: 'vsa-seo-help' }, 'No problems found yet. Run the audit to check your images.'),
-				iss.items.length ? h('div', { className: 'vsa-seo-table-wrap' }, [
-					h('table', { className: 'vsa-seo-table' }, [
-						h('thead', null, [h('tr', null, [h('th', null, 'Post / Page'), h('th', { style: 'width:150px;' }, 'Missing'), h('th', { style: 'width:220px;' }, 'Action')])]),
-						h('tbody', null, iss.items.map(function (r) {
-							return h('tr', null, [
-								h('td', null, [h('a', { href: r.editLink, target: '_blank', rel: 'noopener noreferrer' }, r.title || '(no title)'), h('div', { className: 'vsa-seo-help' }, r.type + ' \u00B7 ' + r.status)]),
-								h('td', null, (r.missing ? r.missing + ' in content' : '') + (r.missing && r.featuredMissing ? ', ' : '') + (r.featuredMissing ? 'featured image' : '')),
-								h('td', null, [
-									h('button', { type: 'button', className: 'button button-small', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], true); } }, 'Preview'),
-									' ',
-									h('button', { type: 'button', className: 'button button-small button-primary', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], false); } }, 'Fix'),
-									r.canUndo ? h('button', { type: 'button', className: 'button button-small', style: 'margin-left:4px;', disabled: ui.busy, onClick: function () { auditUndo(r.id); } }, 'Undo') : null
-								])
-							]);
-						}))
-					])
-				]) : null,
+				iss.items.length ? dataTable([['Post / Page'], ['Missing', 'width:150px;'], ['Action', 'width:220px;']], iss.items.map(function (r) {
+					return h('tr', null, [
+						h('td', null, [h('a', { href: r.editLink, target: '_blank', rel: 'noopener noreferrer' }, r.title || '(no title)'), h('div', { className: 'vsa-seo-help' }, r.type + ' \u00B7 ' + r.status)]),
+						h('td', null, (r.missing ? r.missing + ' in content' : '') + (r.missing && r.featuredMissing ? ', ' : '') + (r.featuredMissing ? 'featured image' : '')),
+						h('td', null, [
+							h('button', { type: 'button', className: 'button button-small', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], true); } }, 'Preview'),
+							' ',
+							h('button', { type: 'button', className: 'button button-small button-primary', disabled: ui.busy || !state.audit.allow_alt_fix, onClick: function () { auditFix([r.id], false); } }, 'Fix'),
+							r.canUndo ? h('button', { type: 'button', className: 'button button-small', style: 'margin-left:4px;', disabled: ui.busy, onClick: function () { auditUndo(r.id); } }, 'Undo') : null
+						])
+					]);
+				})) : null,
 				iss.items.length ? h('div', { style: 'margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [
 					h('button', { type: 'button', className: 'button button-secondary', disabled: ui.busy || !canFix, onClick: function () { auditFix(ids, true); } }, 'Preview all on this page'),
 					h('button', { type: 'button', className: 'button button-primary', disabled: ui.busy || !canFix, onClick: function () { auditFix(ids, false); } }, 'Fix all on this page'),
-					iss.pages > 1 ? h('span', { className: 'vsa-seo-help' }, 'Page ' + iss.page + ' of ' + iss.pages) : null,
-					iss.page > 1 ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page - 1; ui.loaded = false; loadAuditData(); } }, 'Previous') : null,
-					iss.page < iss.pages ? h('button', { type: 'button', className: 'button', onClick: function () { ui.issuesPage = iss.page + 1; ui.loaded = false; loadAuditData(); } }, 'Next') : null
+					pager(iss, function (to) { ui.issuesPage = to; ui.loaded = false; loadAuditData(); })
 				]) : null,
 				!state.audit.allow_alt_fix && iss.items.length ? h('p', { className: 'vsa-seo-help' }, 'To fix alt text, tick "Allow Alt Text Fixes" below and save. Until then this list is read-only.') : null
 			]));
@@ -1095,7 +1519,6 @@
 	function renderRelatedTab() {
 		const r = state.related;
 		const enabled = Boolean(state.modules.related_posts);
-		const types = Array.isArray(r.post_types) ? r.post_types : ['post'];
 		const matchOpts = [
 			['both', 'Categories and tags (best match first)'],
 			['category', 'Same category only'],
@@ -1120,24 +1543,21 @@
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
 					h('h2', null, 'Related Posts'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Show attractive cards below each post, matched only by shared categories and/or tags. Turn off any related-posts option in your theme first.')
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Shows cards with similar posts below each post, so that visitors read on. If your theme shows related posts already, switch that off first.')
 				])
 			]),
 			h('div', { className: 'vsa-seo-form-grid' }, [
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Status & Matching'),
+					h('h3', null, 'What to Show'),
 					h('div', { className: 'vsa-seo-field' }, [
 						h('label', null, 'Module'),
 						h('div', null, [
-							h('label', { style: 'font-weight:400; display:flex; align-items:center; gap:8px;' }, [
+							h('label', { className: 'vsa-seo-check' }, [
 								h('input', {
 									type: 'checkbox', checked: enabled,
-									onChange: function (e) {
-										state.modules.related_posts = e.target.checked;
-										saveSection('modules');
-									}
+									onChange: function (e) { switchModule('related_posts', e.target.checked); }
 								}),
-								enabled ? 'Related Posts is ON' : 'Related Posts is OFF (tick to switch on)'
+								'Show related posts.'
 							])
 						])
 					]),
@@ -1152,175 +1572,201 @@
 							}))
 						])
 					]),
-					checkboxField('related', 'auto_insert', 'Show Automatically', 'Add the cards below the post content (otherwise use the [vsa_seo_related_posts] shortcode).'),
+					checkboxField('related', 'auto_insert', 'Show Automatically', 'Add the cards below the text of every post. If you leave this off, put the shortcode [vsa_seo_related_posts] where you want them.'),
 					h('div', { className: 'vsa-seo-field' }, [
 						h('label', null, 'Show on'),
-						h('div', null, (cfg.postTypes || ['post', 'page']).map(function (pt) {
-							return h('label', { style: 'font-weight:400; display:inline-flex; align-items:center; gap:6px; margin-right:16px;' }, [
-								h('input', {
-									type: 'checkbox', checked: types.indexOf(pt) !== -1,
-									onChange: function (e) {
-										const set = (Array.isArray(r.post_types) ? r.post_types : ['post']).filter(function (x) { return x !== pt; });
-										if (e.target.checked) { set.push(pt); }
-										r.post_types = set;
-										updateSaveButtonState('related');
-									}
-								}),
-								pt
-							]);
-						}))
+						h('div', null, postTypeBoxes('related'))
 					])
 				]),
 				h('div', { className: 'vsa-seo-section-card' }, [
 					h('h3', null, 'Card Layout'),
-					textField('related', 'heading', 'Section Heading', 'Leave empty to hide the heading.'),
+					textField('related', 'heading', 'Heading', { help: 'Leave empty to hide the heading.' }),
 					numberRow('limit', 'Number of Posts', 1, 12),
-					numberRow('columns', 'Columns (desktop)', 1, 4, 'Tablets show 2 columns and phones show 1.'),
-					numberRow('excerpt_words', 'Excerpt Length (words)', 10, 120),
-					textField('related', 'button_label', 'Button Label'),
+					numberRow('columns', 'Cards per Row', 1, 4, 'On a computer. Tablets show 2 and phones 1.'),
+					numberRow('excerpt_words', 'Length of the Text (Words)', 10, 120),
+					textField('related', 'button_label', 'Text on the Button'),
 					checkboxField('related', 'show_image', 'Featured Image', 'Show the post image at the top of each card.')
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Smart 404 Page'),
+					h('p', { className: 'vsa-seo-help' }, 'When visitors open a link that does not exist, show them posts that fit the words in that link, and your latest posts. The message of your theme stays. This needs the Related Posts module.'),
+					checkboxField('related', 'smart_404', 'Suggest Posts on 404', 'Show matching posts as cards on the "Page not found" page.'),
+					textField('related', 'heading_404', 'Heading', { help: 'Leave empty to hide the heading.' }),
+					numberRow('limit_404', 'Number of Posts', 1, 12),
+					checkboxField('related', 'search_404', 'Search Box', 'Add a search box above the cards when your theme\'s 404 page has none.')
 				])
 			]),
 			buildActionBar('related', function () { saveSection('related'); })
 		]);
 	}
 
-	function renderSitemapsTab() {
-		const keyLoc = window.location.origin + '/' + state.indexnowKey + '.txt';
-		const logRows = state.indexnowLog.length
-			? state.indexnowLog.map(function (entry) {
-				return h('tr', null, [
-					h('td', null, entry.time || ''),
-					h('td', null, String(entry.count || 0)),
-					h('td', null, entry.first || ''),
-					h('td', null, String(entry.status || 0)),
-					h('td', null, entry.message || '')
-				]);
-			})
-			: [h('tr', null, [h('td', { colSpan: 5 }, 'No IndexNow submissions recorded yet.')])];
+	/** Runs a request that is started by a button, shows its message and keeps the buttons switched off meanwhile. */
+	async function runAction(endpoint, payload, onDone) {
+		if (state.isSaving) {
+			return;
+		}
+		state.isSaving = true;
+		render();
+		try {
+			const res = await apiPost(endpoint, payload);
+			if (onDone) {
+				onDone(res);
+			}
+			showNotice(res.message || cfg.i18n.saved, res.success === false);
+		} catch (err) {
+			showNotice(err.message, true);
+		}
+		state.isSaving = false;
+		render();
+	}
 
+	function renderSitemapCard() {
+		if (!state.modules.sitemap) {
+			return h('div', { className: 'vsa-seo-section-card' }, [
+				h('h3', null, 'Your Sitemap'),
+				moduleOffNotice('sitemap', 'The XML Sitemaps module is off, so your site has no sitemap of this plugin.')
+			]);
+		}
+		return h('div', { className: 'vsa-seo-section-card' }, [
+			h('h3', null, 'Your Sitemap'),
+			h('p', null, ['The sitemap lists all your pages and is always up to date. ', outLink(cfg.sitemapIndex, 'Open the sitemap')]),
+			h('h4', null, 'Tell Google about it (once)'),
+			h('ol', { className: 'vsa-seo-steps' }, [
+				h('li', null, [
+					'Open ', outLink('https://search.google.com/search-console', 'Google Search Console'), ' and sign in with your Google account. If your site is not there yet, add it as "URL prefix". For "HTML tag", paste the code in ',
+					h('button', { type: 'button', className: 'button-link', onClick: function () { openTab('general'); } }, 'General Settings'), '.'
+				]),
+				h('li', null, 'In the menu on the left, click "Sitemaps".'),
+				h('li', null, ['Under "Add a new sitemap", paste this address and click "Submit":', copyBox(cfg.sitemapIndex)])
+			]),
+			help(['Google may take a few days to read it. ', outLink('https://www.bing.com/webmasters', 'Bing Webmaster Tools'), ' has a page "Sitemaps" as well.']),
+			h('details', { className: 'vsa-seo-more' }, [
+				h('summary', null, 'More about the sitemaps'),
+				h('p', null, [
+					'The sitemap also leads to one for ', outLink(cfg.newsSitemap, 'Google News'), ' (posts of the last two days) and one for ', outLink(cfg.videoSitemap, 'videos'),
+					', if there is anything to list. You do not have to submit these.'
+				]),
+				h('p', null, 'If a sitemap shows "Page not found" or an old state, rebuild the sitemaps:'),
+				h('button', {
+					type: 'button',
+					className: 'button button-secondary',
+					disabled: state.isSaving,
+					onClick: function () { runAction('sitemap/flush', {}); }
+				}, 'Rebuild Sitemaps')
+			])
+		]);
+	}
+
+	/** Some hosts answer missing .txt files themselves. Then the key has another address. */
+	async function checkKeyFile() {
+		const key = state.indexnowKey;
+		if (!key || state.indexnowCheckedKey === key) {
+			return;
+		}
+		state.indexnowCheckedKey = key;
+		let text = '';
+		try {
+			text = await (await fetch(cfg.homeUrl + key + '.txt', { credentials: 'omit', cache: 'no-store' })).text();
+		} catch (e) { /* The host blocks the file. */ }
+		if (text.trim() !== key) {
+			state.indexnowBlockedKey = key;
+			render();
+		}
+	}
+
+	function renderIndexNowCard() {
+		const intro = h('p', null, 'Bing, Yandex and other search engines can be told at once about new and changed pages. Google does not take part in IndexNow.');
+		if (!state.modules.instant_indexing) {
+			return h('div', { className: 'vsa-seo-section-card' }, [
+				h('h3', null, 'Instant Indexing (IndexNow)'),
+				intro,
+				moduleOffNotice('instant_indexing', 'The Instant Indexing module is off, so nothing is sent.')
+			]);
+		}
+		checkKeyFile();
+		const key = state.indexnowKey;
+		const keyUrl = cfg.homeUrl + (state.indexnowBlockedKey === key ? '?vsa_seo_indexnow_key=' + key : key + '.txt');
+		const rows = state.indexnowLog.map(function (entry) {
+			return h('tr', null, [
+				h('td', null, localTime(entry.time)),
+				h('td', null, String(entry.count)),
+				h('td', null, entry.first),
+				h('td', null, entry.message)
+			]);
+		});
+
+		return h('div', { className: 'vsa-seo-section-card' }, [
+			h('h3', null, 'Instant Indexing (IndexNow)'),
+			intro,
+			h('div', { className: 'vsa-seo-field' }, [
+				h('label', { for: 'vsa-chk-general-indexnow_auto_ping' }, 'Automatic'),
+				h('label', { className: 'vsa-seo-check' }, [
+					h('input', {
+						id: 'vsa-chk-general-indexnow_auto_ping',
+						type: 'checkbox',
+						checked: Boolean(state.general.indexnow_auto_ping),
+						onChange: async function (e) {
+							await saveOption('general', 'indexnow_auto_ping', e.target.checked);
+							render();
+						}
+					}),
+					h('span', null, 'Send the address of a post or page when it is published or changed. (Saved at once.)')
+				])
+			]),
+			h('div', { className: 'vsa-seo-field' }, [
+				h('label', { for: 'vsa-indexnow-urls' }, 'Send Addresses Now'),
+				h('div', null, [
+					h('textarea', {
+						id: 'vsa-indexnow-urls',
+						rows: 3,
+						placeholder: cfg.homeUrl + 'sample-post/',
+						onInput: function (e) { state.indexnowUrls = e.target.value; }
+					}, state.indexnowUrls),
+					help('One address per line, at most 50.'),
+					h('button', {
+						type: 'button',
+						className: 'button button-primary',
+						style: 'margin-top:8px;',
+						disabled: state.isSaving,
+						onClick: function () {
+							runAction('indexnow/submit', { urls: state.indexnowUrls }, function (res) {
+								if (Array.isArray(res.log)) {
+									state.indexnowLog = res.log;
+								}
+							});
+						}
+					}, 'Send to IndexNow')
+				])
+			]),
+			h('h4', null, 'Sent So Far'),
+			rows.length
+				? dataTable([['Time'], ['Addresses'], ['First Address', '', true], ['Answer']], rows)
+				: help('Nothing has been sent yet.'),
+			h('details', { className: 'vsa-seo-more' }, [
+				h('summary', null, 'About the key'),
+				h('p', null, ['IndexNow uses this key to check that the addresses come from your site. The plugin made it for you. This address must show the key and nothing else: ', outLink(keyUrl, keyUrl)]),
+				h('p', null, 'You only need a new key if somebody misuses this one.'),
+				h('button', {
+					type: 'button',
+					className: 'button button-secondary',
+					disabled: state.isSaving,
+					onClick: function () {
+						runAction('indexnow/regenerate', {}, function (res) { state.indexnowKey = res.key; });
+					}
+				}, 'Make a New Key')
+			])
+		]);
+	}
+
+	function renderSitemapsTab() {
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'XML Sitemaps & Instant Indexing (IndexNow)'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Inspect your styled XML sitemaps, flush sitemap cache, or submit URLs directly to IndexNow.')
+					h('h2', null, 'Sitemaps & IndexNow'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Two ways to tell search engines about your pages.')
 				])
 			]),
-			h('div', { className: 'vsa-seo-form-grid' }, [
-				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Active XML Sitemap Endpoints'),
-					h('p', { className: 'vsa-seo-help', style: 'margin-bottom:12px;' }, 'WordPress core wp-sitemap.xml is automatically replaced when the XML Sitemaps module is enabled.'),
-					h('ul', { className: 'vsa-seo-credits-list' }, [
-						h('li', null, [h('strong', null, 'Sitemap Index: '), h('a', { href: cfg.sitemapIndex, target: '_blank', rel: 'noopener noreferrer' }, cfg.sitemapIndex)]),
-						h('li', null, [h('strong', null, 'Google News Sitemap: '), h('a', { href: cfg.newsSitemap, target: '_blank', rel: 'noopener noreferrer' }, cfg.newsSitemap)]),
-						h('li', null, [h('strong', null, 'Video Sitemap: '), h('a', { href: cfg.videoSitemap, target: '_blank', rel: 'noopener noreferrer' }, cfg.videoSitemap)])
-					]),
-					h('div', { style: 'margin-top:14px;' }, [
-						h('button', {
-							type: 'button',
-							className: 'button button-secondary',
-							disabled: state.isSaving,
-							onClick: async function () {
-								state.isSaving = true;
-								render();
-								try {
-									const res = await apiPost('sitemap/flush', {});
-									showNotice((res && res.message) || 'Sitemap cache cleared.', false);
-								} catch (err) {
-									showNotice(err.message || cfg.i18n.error, true);
-								} finally {
-									state.isSaving = false;
-									render();
-								}
-							}
-						}, 'Clear Sitemap Cache & Flush Rewrites')
-					])
-				]),
-				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Instant Indexing via IndexNow (Opt-In)'),
-					h('div', { className: 'vsa-seo-field' }, [
-						h('label', null, 'IndexNow API Key'),
-						h('div', null, [
-							h('div', { className: 'vsa-seo-media-row' }, [
-								h('input', { type: 'text', value: state.indexnowKey, readOnly: true }),
-								h('button', {
-									type: 'button',
-									className: 'button button-secondary',
-									disabled: state.isSaving,
-									onClick: async function () {
-										state.isSaving = true;
-										render();
-										try {
-											const res = await apiPost('indexnow/regenerate', {});
-											if (res && res.key) {
-												state.indexnowKey = res.key;
-											}
-											showNotice((res && res.message) || 'Key regenerated.', false);
-										} catch (err) {
-											showNotice(err.message || cfg.i18n.error, true);
-										} finally {
-											state.isSaving = false;
-											render();
-										}
-									}
-								}, 'Regenerate Key')
-							]),
-							h('p', { className: 'vsa-seo-help' }, [
-								'Verification file is served automatically at: ',
-								h('a', { href: keyLoc, target: '_blank', rel: 'noopener noreferrer' }, keyLoc)
-							])
-						])
-					]),
-					h('div', { className: 'vsa-seo-field' }, [
-						h('label', { for: 'vsa-indexnow-urls' }, 'Submit URLs (one per line, max 50)'),
-						h('div', null, [
-							h('textarea', {
-								id: 'vsa-indexnow-urls',
-								rows: 4,
-								placeholder: window.location.origin + '/sample-post/',
-								onInput: function (e) { state.indexnowUrls = e.target.value; }
-							}, state.indexnowUrls),
-							h('div', { style: 'margin-top:8px;' }, [
-								h('button', {
-									type: 'button',
-									className: 'button button-primary',
-									disabled: state.isSaving,
-									onClick: async function () {
-										state.isSaving = true;
-										render();
-										try {
-											const res = await apiPost('indexnow/submit', { urls: state.indexnowUrls });
-											if (res && Array.isArray(res.log)) {
-												state.indexnowLog = res.log;
-											}
-											showNotice((res && res.message) || 'Submitted.', !(res && res.success));
-										} catch (err) {
-											showNotice(err.message || cfg.i18n.error, true);
-										} finally {
-											state.isSaving = false;
-											render();
-										}
-									}
-								}, state.isSaving ? 'Submitting...' : 'Submit URLs to IndexNow')
-							])
-						])
-					]),
-					h('div', { className: 'vsa-seo-table-wrap', style: 'margin-top:16px;' }, [
-						h('table', { className: 'vsa-seo-table' }, [
-							h('thead', null, [
-								h('tr', null, [
-									h('th', null, 'UTC Time'),
-									h('th', null, 'URLs'),
-									h('th', null, 'First URL'),
-									h('th', null, 'HTTP'),
-									h('th', null, 'Result')
-								])
-							]),
-							h('tbody', null, logRows)
-						])
-					])
-				])
-			])
+			h('div', { className: 'vsa-seo-form-grid' }, [renderSitemapCard(), renderIndexNowCard()])
 		]);
 	}
 
@@ -1335,204 +1781,334 @@
 			state.importDetect = res;
 			render();
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		} finally {
 			importDetectLoading = false;
 		}
 	}
 
-	async function runOneClickImport(source, includeSettings, includePosts, includeRedirects) {
-		state.importStatus = { running: true, progress: 5, message: 'Starting ' + (source === 'rank_math' ? 'Rank Math' : 'Yoast SEO') + ' import...' };
-		render();
+	const BACKUP_SECTIONS = ['modules', 'general', 'titles', 'related', 'stats', 'audit'];
 
+	/**
+	 * Restores settings from a file made by "Download Settings". Unknown entries are ignored.
+	 */
+	async function restoreSettings(file) {
+		if (!file || state.isSaving) {
+			return;
+		}
+		let data = null;
 		try {
-			let importedPosts = 0;
-			let importedRedirects = 0;
-
-			if (includeSettings) {
-				state.importStatus.message = 'Importing global title & meta templates...';
-				state.importStatus.progress = 15;
-				render();
-				await apiPost('import/batch', { source: source, step: 'settings' });
+			data = JSON.parse(await file.text());
+		} catch (e) {
+			data = null;
+		}
+		const found = BACKUP_SECTIONS.filter(function (s) {
+			return data && data[s] && typeof data[s] === 'object' && !Array.isArray(data[s]);
+		});
+		if (!found.length) {
+			showNotice('This is not a VSA Smart SEO settings file. Nothing was changed.', true);
+			return;
+		}
+		if (!window.confirm('Restore settings from "' + file.name + '"? Your current settings will be replaced.')) {
+			return;
+		}
+		state.isSaving = true;
+		render();
+		try {
+			for (let i = 0; i < found.length; i++) {
+				const section = found[i];
+				const clean = {};
+				Object.keys(state[section]).forEach(function (key) {
+					const val = data[section][key];
+					const cur = state[section][key];
+					const isScalar = ['string', 'number', 'boolean'].indexOf(typeof val) !== -1;
+					if (Array.isArray(cur) ? Array.isArray(val) : isScalar) {
+						clean[key] = val;
+					}
+				});
+				await storeSection(section, clean);
 			}
-
-			if (includePosts) {
-				let offset = 0;
-				let done = false;
-				while (!done) {
-					const batch = await apiPost('import/batch', { source: source, step: 'posts', offset: offset, batch_size: 50 });
-					importedPosts += Number(batch.imported || 0);
-					const total = Math.max(1, Number(batch.total || 1));
-					offset = Number(batch.next_offset || 0);
-					done = Boolean(batch.done);
-					state.importStatus.progress = Math.min(85, 20 + Math.round((offset / total) * 65));
-					state.importStatus.message = 'Imported ' + importedPosts + ' of ' + total + ' posts...';
-					render();
-				}
-			}
-
-			if (includeRedirects && source === 'rank_math') {
-				state.importStatus.message = 'Importing redirections...';
-				state.importStatus.progress = 92;
-				render();
-				const redRes = await apiPost('import/batch', { source: source, step: 'redirects' });
-				importedRedirects = Number(redRes.imported || 0);
-			}
-
-			state.importStatus = {
-				running: false,
-				progress: 100,
-				message: 'Completed! Imported ' + importedPosts + ' post(s) and ' + importedRedirects + ' redirect(s).'
-			};
-			showNotice(state.importStatus.message, false);
+			showNotice('Settings restored from "' + file.name + '".', false);
 		} catch (err) {
-			state.importStatus = { running: false, progress: 0, message: '' };
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice('The restore stopped before it was complete: ' + err.message, true);
 		} finally {
+			state.isSaving = false;
 			render();
 		}
 	}
 
+	/** Runs one step of an import in batches and returns the number of imported entries. */
+	async function importInBatches(source, step, onProgress) {
+		let offset = 0;
+		let imported = 0;
+		for (;;) {
+			const batch = await apiPost('import/batch', { source: source, step: step, offset: offset, batch_size: 50 });
+			const next = Number(batch.next_offset || 0);
+			imported += Number(batch.imported || 0);
+			onProgress(imported, next, Math.max(1, Number(batch.total || 1)));
+			if (batch.done || next <= offset) {
+				return imported;
+			}
+			offset = next;
+		}
+	}
+
+	async function runOneClickImport(source, includeRedirects) {
+		const status = { running: true, progress: 5, message: 'Importing the settings\u2026', source: source };
+		state.importStatus = status;
+		render();
+
+		try {
+			await importInBatches(source, 'settings', function () {});
+			await refreshSettings();
+
+			const posts = await importInBatches(source, 'posts', function (count, offset, total) {
+				status.progress = Math.min(85, 20 + Math.round((offset / total) * 65));
+				status.message = 'Importing the SEO texts: ' + fmtNum(Math.min(offset, total)) + ' of ' + fmtNum(total) + ' posts and pages\u2026';
+				render();
+			});
+
+			let redirects = 0;
+			if (includeRedirects) {
+				status.message = 'Importing the redirects\u2026';
+				render();
+				redirects = await importInBatches(source, 'redirects', function () {});
+				state.redirectsData.loaded = false;
+			}
+
+			state.auditUi.loaded = false;
+			status.progress = 100;
+			status.message = 'The import from ' + IMPORT_SOURCES[source] + ' is complete: settings, ' + fmtNum(posts) + ' posts and pages' + (includeRedirects ? ' and ' + fmtNum(redirects) + ' redirects' : '') + '.';
+		} catch (err) {
+			status.message = '';
+			showNotice('The import stopped before it was complete: ' + err.message + ' You can start it again.', true);
+		}
+		status.running = false;
+		render();
+	}
+
+	const IMPORT_SOURCES = { rank_math: 'Rank Math SEO', yoast: 'Yoast SEO' };
+
+	/** A card for each SEO plugin that left data on this site. */
+	function importCards() {
+		const found = Object.keys(IMPORT_SOURCES).filter(function (id) {
+			return state.importDetect && state.importDetect[id] && state.importDetect[id].available;
+		});
+		if (!state.importDetect) {
+			return [h('p', null, 'Looking for Rank Math and Yoast SEO\u2026')];
+		}
+		if (!found.length) {
+			return [h('p', null, 'No texts or settings of Rank Math or Yoast SEO were found on this site.')];
+		}
+		return found.map(function (id) {
+			const data = state.importDetect[id];
+			return h('div', { className: 'vsa-seo-section-card' }, [
+				h('h3', null, IMPORT_SOURCES[id]),
+				h('p', null, 'Found: settings, the SEO data of ' + fmtNum(data.posts) + ' posts and pages' + (data.redirects ? ', and ' + fmtNum(data.redirects) + ' redirects' : '') + '.'),
+				h('button', {
+					type: 'button',
+					className: 'button button-primary',
+					disabled: state.importStatus.running,
+					onClick: function () { runOneClickImport(id, id === 'rank_math'); }
+				}, 'Import from ' + IMPORT_SOURCES[id])
+			]);
+		});
+	}
+
+	function importProgress() {
+		const status = state.importStatus;
+		if (!status.message) {
+			return null;
+		}
+		return h('div', { className: 'vsa-seo-section-card is-info', role: 'status' }, [
+			h('strong', null, status.message),
+			h('div', { className: 'vsa-seo-audit-bar', style: 'margin:8px 0;' }, [
+				h('div', { className: 'vsa-seo-audit-bar-fill', style: 'width:' + status.progress + '%' })
+			]),
+			status.progress === 100 ? h('p', null, [
+				'Now deactivate ' + IMPORT_SOURCES[status.source] + ', if it is still active: two SEO plugins write everything twice. ',
+				cfg.pluginsUrl ? h('a', { href: cfg.pluginsUrl }, 'Open Plugins') : null
+			]) : null
+		]);
+	}
+
+	/** Shows how a page can look in the search results. */
+	function searchPreview() {
+		return h('div', { className: 'vsa-seo-preview', id: 'vsa-wizard-preview' }, [
+			h('div', { className: 'vsa-seo-preview-url' }, cfg.homeUrl),
+			h('div', { className: 'vsa-seo-preview-title' }, templateExample('home_title', 'home')),
+			h('div', { className: 'vsa-seo-preview-text' }, templateExample('home_description', 'home') || 'Without a description, Google shows some text from the page here.')
+		]);
+	}
+
+	/** The description of the home page as plain text. As long as nobody has written one, it follows the tagline. */
+	function homeDescriptionField() {
+		const id = 'vsa-wizard-description';
+		const template = String(state.titles.home_description || '');
+		return h('div', { className: 'vsa-seo-field' }, [
+			h('label', { for: id }, 'What Your Site Offers'),
+			h('div', null, [
+				h('textarea', {
+					id: id,
+					rows: 3,
+					placeholder: 'For example: Fresh cakes and pastries, baked every morning. Order online or visit our shop in the city centre.',
+					onInput: function (e) {
+						state.titles.home_description = e.target.value;
+						document.getElementById('vsa-wizard-preview').replaceWith(searchPreview());
+					}
+				}, template.indexOf('%') === -1 ? template : templateExample('home_description', 'home')),
+				help('One or two sentences about what your site offers and for whom, up to about 155 characters. This is how your home page can look in Google:'),
+				searchPreview(),
+				frontPageNotice('hasDescription', 'description')
+			])
+		]);
+	}
+
+	const WIZARD_STEPS = ['Your Site', 'Old SEO Plugin', 'Search Engines', 'Settings', 'Done'];
+
+	/** Saves the answers and shows another step. The last step counts as the end of the setup. */
+	async function goToStep(step) {
+		if (state.isSaving) {
+			return;
+		}
+		state.isSaving = true;
+		render();
+		try {
+			for (const section of ['modules', 'general', 'titles']) {
+				if (isSectionDirty(section)) {
+					await storeSection(section);
+				}
+			}
+			if (step === WIZARD_STEPS.length && !state.wizardDone) {
+				await completeWizard();
+			}
+			state.wizardStep = step;
+			banner.hidden = true;
+			window.scrollTo({ top: 0 });
+		} catch (err) {
+			showNotice(err.message, true);
+		}
+		state.isSaving = false;
+		render();
+	}
+
+	function renderWizardStep() {
+		switch (state.wizardStep) {
+			case 1:
+				return h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Tell search engines who you are'),
+					siteTypeField(),
+					siteNameField(),
+					logoField(),
+					homeDescriptionField()
+				]);
+			case 2:
+				return h('div', { className: 'vsa-seo-form-grid' }, [
+					h('p', { style: 'margin:0;' }, 'Have you used Rank Math or Yoast SEO on this site before? Then you can take over your titles, descriptions, keywords and settings. What you have already entered in this plugin stays.')
+				].concat(importProgress(), importCards()));
+			case 3:
+				return h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Help search engines to find your pages'),
+					checkboxField('modules', 'sitemap', 'Sitemap', 'Give search engines a list of all my pages (recommended).'),
+					h('div', { className: 'vsa-seo-field' }, [
+						h('label', { for: 'vsa-wizard-indexnow' }, 'Bing, Yandex and Others'),
+						h('label', { className: 'vsa-seo-check' }, [
+							h('input', {
+								id: 'vsa-wizard-indexnow',
+								type: 'checkbox',
+								checked: Boolean(state.modules.instant_indexing && state.general.indexnow_auto_ping),
+								onChange: function (e) {
+									state.modules.instant_indexing = e.target.checked;
+									state.general.indexnow_auto_ping = e.target.checked;
+								}
+							}),
+							h('span', null, 'Tell them at once when I publish or change a page. This sends the address of the page to the service IndexNow. Google does not take part in it.')
+						])
+					]),
+					googleCodeField(),
+					bingCodeField(),
+					help('Both codes are optional, and you can add them later in General Settings.')
+				]);
+			case 4:
+				return h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Settings that suit most sites'),
+					checkboxField('titles', 'tag_noindex', 'Tag Pages', 'Hide them from search engines, because they mostly repeat your other pages (recommended).'),
+					checkboxField('titles', 'author_noindex', 'Author Pages', 'Hide them from search engines (recommended if one person writes all posts).'),
+					checkboxField('general', 'image_auto_alt', 'Images', 'Describe images that have no alt text by the title of the page.'),
+					checkboxField('general', 'redirect_auto_post_slug', 'Changed Addresses', 'When I change the address of a post, send visitors from the old address to the new one.'),
+					h('h3', null, 'Would you also like to\u2026'),
+					checkboxField('modules', 'statistics', 'Website Statistics', '\u2026see how many people visit your site? Counted on your own server, without cookies.'),
+					checkboxField('modules', 'auto_audit', 'Auto SEO Audit', '\u2026get an SEO score for the posts and pages that you already have? Your content is not changed.'),
+					checkboxField('modules', 'related_posts', 'Related Posts', '\u2026show similar posts below each post? Leave this off if your theme already does.')
+				]);
+			default:
+				return h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'Your settings are saved. What to do next:'),
+					h('ol', { className: 'vsa-seo-steps' }, [
+						h('li', null, [
+							h('strong', null, 'Tell Google about your sitemap. '), 'You do this once, and it takes a few minutes. ',
+							h('button', { type: 'button', className: 'button-link', onClick: function () { openTab('sitemaps'); } }, 'Show me how')
+						]),
+						h('li', null, [
+							h('strong', null, 'Choose a focus keyword for each post. '),
+							'That is the word or phrase that people type into Google to find this post, for example "chocolate cake recipe". You find the field in the editor under "VSA Smart SEO". The score then tells you what to improve.'
+						]),
+						state.modules.auto_audit ? h('li', null, [
+							h('strong', null, 'Score the posts you already have. '),
+							h('button', { type: 'button', className: 'button-link', onClick: function () { openTab('audit'); } }, 'Open the Auto SEO Audit')
+						]) : null,
+						h('li', null, [h('strong', null, 'Do you use a cache plugin? '), 'Clear its cache once, so that visitors and search engines see the changes.'])
+					]),
+					help('Search engines need time: it can take days or weeks until a change shows in the results.')
+				]);
+		}
+	}
+
 	function renderWizardTab() {
-		const steps = [
-			'1. Site Identity',
-			'2. Import SEO Data',
-			'3. Sitemaps & IndexNow',
-			'4. SEO & Hosting Tweaks',
-			'5. Ready!'
-		];
+		const last = WIZARD_STEPS.length;
+		const step = state.wizardStep;
 
 		if (!state.importDetect) {
 			loadImportDetect();
 		}
-
-		const stepper = h('div', { className: 'vsa-seo-filter-pills', style: 'margin-bottom:18px;' }, steps.map(function (lbl, idx) {
-			const num = idx + 1;
-			return h('button', {
-				type: 'button',
-				className: 'vsa-seo-pill' + (state.wizardStep === num ? ' is-active' : ''),
-				onClick: function () { state.wizardStep = num; render(); }
-			}, lbl);
-		}));
-
-		let stepContent;
-		if (state.wizardStep === 1) {
-			stepContent = h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Step 1: Site Identity & Schema Graph'),
-				h('div', { className: 'vsa-seo-field' }, [
-					h('label', null, 'Site Represents'),
-					h('select', {
-						onChange: function (e) { state.general.site_type = e.target.value; render(); }
-					}, [
-						h('option', { value: 'organization', selected: state.general.site_type === 'organization' }, 'Organization / Academy / Business'),
-						h('option', { value: 'person', selected: state.general.site_type === 'person' }, 'Person / Personal Blog')
-					])
-				]),
-				state.general.site_type === 'organization'
-					? textField('general', 'organization_name', 'Organization Name')
-					: textField('general', 'person_name', 'Person Name'),
-				mediaField('general', 'organization_logo', 'Site Logo URL', 'Used in Organization JSON-LD Schema.')
-			]);
-		} else if (state.wizardStep === 2) {
-			const rm = state.importDetect && state.importDetect.rank_math;
-			const yo = state.importDetect && state.importDetect.yoast;
-			stepContent = h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Step 2: One-Click SEO Data Import (Optional)'),
-				h('p', { className: 'vsa-seo-help', style: 'margin-bottom:12px;' }, 'Safely import existing titles, meta descriptions, focus keywords, canonicals, and redirects in batches.'),
-				rm && rm.available ? h('div', { style: 'margin-bottom:12px;padding:12px;background:#fff;border:1px solid #bfdbfe;border-radius:8px;' }, [
-					h('strong', null, 'Rank Math SEO Detected: '),
-					rm.posts + ' posts, ' + rm.redirects + ' redirects ',
-					h('button', {
-						type: 'button',
-						className: 'button button-primary',
-						style: 'margin-left:10px;',
-						disabled: state.importStatus.running,
-						onClick: function () { runOneClickImport('rank_math', true, true, true); }
-					}, 'Import from Rank Math')
-				]) : null,
-				yo && yo.available ? h('div', { style: 'margin-bottom:12px;padding:12px;background:#fff;border:1px solid #bfdbfe;border-radius:8px;' }, [
-					h('strong', null, 'Yoast SEO Detected: '),
-					yo.posts + ' posts ',
-					h('button', {
-						type: 'button',
-						className: 'button button-primary',
-						style: 'margin-left:10px;',
-						disabled: state.importStatus.running,
-						onClick: function () { runOneClickImport('yoast', true, true, false); }
-					}, 'Import from Yoast SEO')
-				]) : null,
-				(!rm || !rm.available) && (!yo || !yo.available) ? h('p', null, 'No Rank Math or Yoast SEO data found. You can skip this step.') : null,
-				state.importStatus.message ? h('p', { style: 'font-weight:600;color:#15803d;' }, state.importStatus.message) : null
-			]);
-		} else if (state.wizardStep === 3) {
-			stepContent = h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Step 3: XML Sitemaps & IndexNow'),
-				checkboxField('modules', 'sitemap', 'XML Sitemaps', 'Generate XSL-styled XML sitemaps for posts, pages, CPTs, taxonomies, images, news, and video.'),
-				checkboxField('general', 'sitemap_include_images', 'Include Images in Sitemaps', 'Attach featured and content images inside XML sitemaps.'),
-				checkboxField('modules', 'instant_indexing', 'Instant Indexing (IndexNow)', 'Enable IndexNow key routing & manual/automatic URL submission (opt-in).'),
-				checkboxField('general', 'indexnow_auto_ping', 'Auto-Ping on Publish', 'Automatically submit new/updated posts to IndexNow.')
-			]);
-		} else if (state.wizardStep === 4) {
-			stepContent = h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Step 4: Beginner-Friendly SEO & Shared Hosting Defaults'),
-				checkboxField('titles', 'tag_noindex', 'Noindex Tag Archives', 'Recommended to avoid thin duplicate tag archive pages.'),
-				checkboxField('titles', 'author_noindex', 'Noindex Author Archives', 'Recommended for single-author sites.'),
-				checkboxField('general', 'image_auto_alt', 'Auto Image Alt Fallback', 'Automatically add missing alt tags using post title.'),
-				checkboxField('general', 'redirect_auto_post_slug', 'Auto-Redirect on Slug Change', 'Create 301 redirects automatically when post slugs change.'),
-				checkboxField('general', 'monitor_404_ignore_assets', 'Ignore Static Assets in 404 Log', 'Skip missing .jpg/.css/.js requests to keep shared-hosting DBs lean.')
-			]);
-		} else {
-			stepContent = h('div', { className: 'vsa-seo-section-card' }, [
-				h('h3', null, 'Step 5: Your Site Is Ready!'),
-				h('p', null, 'VSA Smart SEO Suite is configured with 100% free features and zero upsells. Click Finish Setup to save your choices and return to the Dashboard.'),
-				h('button', {
-					type: 'button',
-					className: 'button button-primary button-large',
-					disabled: state.isSaving,
-					onClick: async function () {
-						state.isSaving = true;
-						render();
-						try {
-							await apiPost('settings', { section: 'modules', data: state.modules });
-							await apiPost('settings', { section: 'general', data: state.general });
-							await apiPost('settings', { section: 'titles', data: state.titles });
-							const res = await apiPost('wizard/complete', {});
-							snapshots.modules = JSON.stringify(state.modules);
-							snapshots.general = JSON.stringify(state.general);
-							snapshots.titles = JSON.stringify(state.titles);
-							state.activeTab = 'dashboard';
-							showNotice((res && res.message) || 'Setup completed!', false);
-						} catch (err) {
-							showNotice(err.message || cfg.i18n.error, true);
-						} finally {
-							state.isSaving = false;
-							render();
-						}
-					}
-				}, state.isSaving ? 'Saving...' : 'Save & Finish Setup')
-			]);
-		}
-
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
 					h('h2', null, 'Setup Wizard'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Configure VSA Smart SEO Suite in 5 quick steps.')
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Every step is saved when you continue. You can skip any question and change everything later.')
 				])
 			]),
-			stepper,
-			stepContent,
+			h('div', { className: 'vsa-seo-filter-pills', style: 'margin-bottom:18px;' }, WIZARD_STEPS.map(function (label, i) {
+				return h('button', {
+					type: 'button',
+					className: 'vsa-seo-pill' + (step === i + 1 ? ' is-active' : ''),
+					'aria-current': step === i + 1 ? 'step' : null,
+					disabled: state.isSaving,
+					onClick: function () { goToStep(i + 1); }
+				}, (i + 1) + '. ' + label);
+			})),
+			renderWizardStep(),
 			h('div', { className: 'vsa-seo-actions-bar' }, [
-				state.wizardStep > 1 ? h('button', {
+				step > 1 ? h('button', {
 					type: 'button',
-					className: 'button button-secondary',
-					onClick: function () { state.wizardStep--; render(); }
-				}, '← Back') : null,
-				state.wizardStep < 5 ? h('button', {
+					className: 'button button-secondary button-large',
+					disabled: state.isSaving,
+					onClick: function () { goToStep(step - 1); }
+				}, 'Back') : null,
+				h('button', {
 					type: 'button',
-					className: 'button button-primary',
-					onClick: function () { state.wizardStep++; render(); }
-				}, 'Next Step →') : null
+					id: 'vsa-wizard-next',
+					className: 'button button-primary button-large',
+					disabled: state.isSaving || state.importStatus.running,
+					onClick: function () {
+						if (step === last) {
+							state.wizardStep = 1;
+							openTab('dashboard');
+						} else {
+							goToStep(step + 1);
+						}
+					}
+				}, state.isSaving ? cfg.i18n.saving : (step === last ? 'Go to the Dashboard' : 'Save and Continue'))
 			])
 		]);
 	}
@@ -1541,84 +2117,38 @@
 		if (!state.importDetect) {
 			loadImportDetect();
 		}
-
-		const rm = state.importDetect && state.importDetect.rank_math;
-		const yo = state.importDetect && state.importDetect.yoast;
-
-		if (!state.importDetect) {
-			return h('section', { className: 'vsa-seo-panel' }, [
-				h('div', { className: 'vsa-seo-panel-header' }, [
-					h('div', null, [
-						h('h2', null, 'One-Click SEO Importer & Settings Backup'),
-						h('p', { className: 'vsa-seo-panel-desc' }, 'Detecting Rank Math and Yoast SEO data\u2026')
-					])
-				])
-			]);
-		}
-
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'One-Click SEO Importer & Settings Backup'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Migrate SEO titles, descriptions, focus keywords, canonicals, robots, social cards, and redirects in shared-hosting-safe batches.')
+					h('h2', null, 'Import & Export'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Take over your work from another SEO plugin, or make a backup of your settings.')
 				])
 			]),
-			state.importStatus.running || state.importStatus.progress > 0 ? h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:16px;background:#eff6ff;border-color:#93c5fd;' }, [
-				h('strong', null, state.importStatus.message),
-				h('div', { className: 'vsa-seo-meter', style: 'height:10px;margin-top:8px;' }, [
-					h('div', { className: 'vsa-seo-meter-fill is-good', style: 'width:' + state.importStatus.progress + '%' })
-				])
-			]) : null,
 			h('div', { className: 'vsa-seo-form-grid' }, [
+				h('p', { style: 'margin:0;' }, 'The import brings over titles, descriptions, focus keywords, social texts, redirects, the name and logo of your site, your profiles and the codes of Google and Bing. What you have already entered in this plugin stays, so you can run it again at any time.')
+			].concat(importProgress(), importCards(), [
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Rank Math SEO'),
-					rm && rm.available
-						? h('div', null, [
-							h('p', null, 'Detected ' + rm.posts + ' post(s) and ' + rm.redirects + ' redirect rule(s).'),
-							h('button', {
-								type: 'button',
-								className: 'button button-primary',
-								disabled: state.importStatus.running,
-								onClick: function () { runOneClickImport('rank_math', true, true, true); }
-							}, 'Import All from Rank Math')
-						])
-						: h('p', { className: 'vsa-seo-help' }, 'No Rank Math SEO data detected on this site.')
-				]),
-				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Yoast SEO'),
-					yo && yo.available
-						? h('div', null, [
-							h('p', null, 'Detected ' + yo.posts + ' post(s) with Yoast SEO metadata.'),
-							h('button', {
-								type: 'button',
-								className: 'button button-primary',
-								disabled: state.importStatus.running,
-								onClick: function () { runOneClickImport('yoast', true, true, false); }
-							}, 'Import All from Yoast SEO')
-						])
-						: h('p', { className: 'vsa-seo-help' }, 'No Yoast SEO data detected on this site.')
-				]),
-				h('div', { className: 'vsa-seo-section-card' }, [
-					h('h3', null, 'Export VSA Smart SEO Settings (JSON)'),
-					h('p', { className: 'vsa-seo-help', style: 'margin-bottom:10px;' }, 'Download a portable backup of your Modules, General Settings, and Titles & Meta templates.'),
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: function () {
-							const payload = JSON.stringify({
-								modules: state.modules,
-								general: state.general,
-								titles: state.titles
-							}, null, 2);
-							const blob = new Blob([payload], { type: 'application/json' });
-							const a = document.createElement('a');
-							a.href = URL.createObjectURL(blob);
-							a.download = 'vsa-smart-seo-settings.json';
-							a.click();
-						}
-					}, 'Download Settings JSON')
+					h('h3', null, 'Backup of Your Settings'),
+					h('p', null, 'Save the modules and settings to a file, for example to use them on another site. AI keys, user rights and redirects are not in this file.'),
+					h('div', { className: 'vsa-seo-button-row' }, [
+						h('button', {
+							type: 'button',
+							className: 'button button-secondary',
+							onClick: function () {
+								const backup = {};
+								BACKUP_SECTIONS.forEach(function (s) { backup[s] = JSON.parse(snapshots[s]); });
+								downloadFile('vsa-smart-seo-settings.json', JSON.stringify(backup, null, 2), 'application/json');
+							}
+						}, 'Download Settings'),
+						h('button', {
+							type: 'button',
+							className: 'button button-secondary',
+							disabled: state.isSaving,
+							onClick: function () { chooseFile('.json', restoreSettings); }
+						}, 'Restore from File')
+					])
 				])
-			])
+			]))
 		]);
 	}
 
@@ -1627,9 +2157,15 @@
 			const q = 'redirects?page=' + state.redirectsData.page + '&search=' + encodeURIComponent(state.redirectsData.search || '');
 			const res = await apiGet(q);
 			state.redirectsData = Object.assign(state.redirectsData, res, { loaded: true });
+			if (!state.redirectsData.items.length && state.redirectsData.page > 1) {
+				// The last entry of the last page was deleted.
+				state.redirectsData.page = Math.max(1, Math.min(state.redirectsData.page - 1, Number(res.pages) || 1));
+				await loadRedirects();
+				return;
+			}
 			render();
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		}
 	}
 
@@ -1638,10 +2174,77 @@
 			const q = '404-logs?page=' + state.logs404Data.page + '&orderby=' + encodeURIComponent(state.logs404Data.orderby) + '&search=' + encodeURIComponent(state.logs404Data.search || '');
 			const res = await apiGet(q);
 			state.logs404Data = Object.assign(state.logs404Data, res, { loaded: true });
+			if (!state.logs404Data.items.length && state.logs404Data.page > 1) {
+				// The last entry of the last page was deleted.
+				state.logs404Data.page = Math.max(1, Math.min(state.logs404Data.page - 1, Number(res.pages) || 1));
+				await load404Logs();
+				return;
+			}
 			render();
 		} catch (err) {
-			showNotice(err.message || cfg.i18n.error, true);
+			showNotice(err.message, true);
 		}
+	}
+
+	const REDIRECT_MATCHES = { exact: 'This address only', prefix: 'All addresses that start with it', regex: 'A pattern (for experts)' };
+	const REDIRECT_HELP = {
+		exact: '',
+		prefix: 'For a folder that has moved: /shop/ also sends /shop/shoes/ to the new address. With $1 at the end of the new address, the rest of the old one is kept.',
+		regex: 'A regular expression. $1, $2 and so on stand for its groups in the new address.'
+	};
+	const REDIRECT_TYPES = {
+		301: '301 \u2013 Moved for good (usual choice)',
+		302: '302 \u2013 Moved for a while',
+		307: '307 \u2013 Moved for a while, keeps the data of forms',
+		410: '410 \u2013 Deleted, without a new address',
+		451: '451 \u2013 Removed for legal reasons'
+	};
+
+	/** Runs a request of the redirects or the 404 list and shows its result. */
+	async function runAndReport(action) {
+		try {
+			const res = await action();
+			showNotice((res && res.message) || cfg.i18n.saved, false);
+		} catch (err) {
+			showNotice(err.message, true);
+		}
+	}
+
+	function redirectSelect(key, label, choices, helpText) {
+		const id = 'vsa-redirect-' + key;
+		return h('div', { className: 'vsa-seo-field' }, [
+			h('label', { for: id }, label),
+			h('div', null, [
+				h('select', {
+					id: id,
+					onChange: function (e) {
+						state.redirectForm[key] = e.target.value;
+						render();
+					}
+				}, Object.keys(choices).map(function (value) {
+					return h('option', { value: value, selected: String(state.redirectForm[key]) === value }, choices[value]);
+				})),
+				help(helpText)
+			])
+		]);
+	}
+
+	/** The field for the new address of a redirect. form: the object that keeps its value */
+	function destinationField(id, form) {
+		return h('div', { className: 'vsa-seo-field' }, [
+			h('label', { for: id }, 'New Address'),
+			h('div', null, [
+				h('input', {
+					id: id,
+					type: 'text',
+					inputmode: 'url',
+					placeholder: '/new-page/',
+					value: form.destination_url,
+					onInput: function (e) { form.destination_url = e.target.value; }
+				}),
+				help('A path such as /new-page/ for a page of this site, or a full address.')
+			])
+		]);
 	}
 
 	function renderRedirectionsTab() {
@@ -1650,23 +2253,24 @@
 			loadRedirects();
 		}
 
-		const rf = state.redirectForm;
-		const isGone = Number(rf.status_code) === 410 || Number(rf.status_code) === 451;
+		const list = state.redirectsData;
+		const form = state.redirectForm;
+		const hasTarget = Number(form.status_code) < 400;
+		const search = function () { list.page = 1; loadRedirects(); };
 
-		const rows = state.redirectsData.items.length
-			? state.redirectsData.items.map(function (r) {
+		const rows = list.items.length
+			? list.items.map(function (r) {
 				return h('tr', null, [
 					h('td', null, h('code', null, r.source_url)),
-					h('td', null, r.match_type),
-					h('td', null, r.destination_url || '—'),
+					h('td', null, REDIRECT_MATCHES[r.match_type]),
+					h('td', null, r.destination_url || '\u2013'),
 					h('td', null, String(r.status_code)),
-					h('td', null, String(r.hits || 0)),
-					h('td', null, r.status),
+					h('td', null, fmtNum(r.hits)),
+					h('td', null, r.status === 'active' ? 'On' : 'Off'),
 					h('td', { className: 'vsa-seo-actions-cell' }, h('div', { className: 'vsa-seo-row-actions' }, [
 						h('button', {
 							type: 'button',
 							className: 'button button-secondary button-small',
-							style: 'margin-right:4px;',
 							onClick: function () {
 								state.redirectForm = {
 									id: Number(r.id),
@@ -1683,169 +2287,134 @@
 						h('button', {
 							type: 'button',
 							className: 'button button-link-delete button-small',
-							onClick: async function () {
-								try {
-									const res = await apiDelete('redirects/' + r.id);
-									showNotice((res && res.message) || 'Deleted.', false);
-									loadRedirects();
-								} catch (err) {
-									showNotice(err.message, true);
+							onClick: function () {
+								if (window.confirm('Delete the redirect for "' + r.source_url + '"?')) {
+									runAndReport(async function () {
+										const res = await apiDelete('redirects/' + r.id);
+										loadRedirects();
+										return res;
+									});
 								}
 							}
 						}, 'Delete')
 					]))
 				]);
 			})
-			: [h('tr', null, [h('td', { colSpan: 7 }, 'No redirects configured yet.')])];
+			: [h('tr', null, [h('td', { colSpan: 7 }, list.search ? 'No redirect matches this search.' : 'There are no redirects yet.')])];
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Redirection Manager'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Manage 301/302/307/410/451 rules, regex patterns, and CSV import/export.')
+					h('h2', null, 'Redirections'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'When a page has moved, send visitors and search engines from its old address to the new one.')
 				])
 			]),
+			moduleOffNotice('redirections', 'The Redirections module is off, so these redirects do not work.'),
 			h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:18px;' }, [
-				h('h3', null, rf.id ? 'Edit Redirect #' + rf.id : 'Add New Redirect'),
+				h('h3', null, form.id ? 'Change the Redirect' : 'Add a Redirect'),
 				h('div', { className: 'vsa-seo-field' }, [
-					h('label', null, 'Source URL / Pattern'),
-					h('input', {
-						type: 'text',
-						placeholder: '/old-page',
-						value: rf.source_url,
-						onInput: function (e) { rf.source_url = e.target.value; }
-					})
-				]),
-				h('div', { className: 'vsa-seo-field' }, [
-					h('label', null, 'Match Type'),
-					h('select', {
-						onChange: function (e) { rf.match_type = e.target.value; }
-					}, [
-						h('option', { value: 'exact', selected: rf.match_type === 'exact' }, 'Exact Match'),
-						h('option', { value: 'prefix', selected: rf.match_type === 'prefix' }, 'Starts With (Prefix, supports $1)'),
-						h('option', { value: 'regex', selected: rf.match_type === 'regex' }, 'Regex (supports $1, $2)')
+					h('label', { for: 'vsa-redirect-source' }, 'Old Address'),
+					h('div', null, [
+						h('input', {
+							id: 'vsa-redirect-source',
+							type: 'text',
+							placeholder: '/old-page/',
+							value: form.source_url,
+							onInput: function (e) { form.source_url = e.target.value; }
+						}),
+						help('The address that no longer works. You can paste the full address.')
 					])
 				]),
-				h('div', { className: 'vsa-seo-field' }, [
-					h('label', null, 'HTTP Status Code'),
-					h('select', {
-						onChange: function (e) { rf.status_code = Number(e.target.value); render(); }
-					}, [
-						h('option', { value: '301', selected: Number(rf.status_code) === 301 }, '301 Permanent Move'),
-						h('option', { value: '302', selected: Number(rf.status_code) === 302 }, '302 Temporary Move'),
-						h('option', { value: '307', selected: Number(rf.status_code) === 307 }, '307 Temporary Redirect'),
-						h('option', { value: '410', selected: Number(rf.status_code) === 410 }, '410 Content Deleted (Gone)'),
-						h('option', { value: '451', selected: Number(rf.status_code) === 451 }, '451 Unavailable For Legal Reasons')
-					])
-				]),
-				!isGone ? h('div', { className: 'vsa-seo-field' }, [
-					h('label', null, 'Destination URL'),
-					h('input', {
-						type: 'url',
-						placeholder: window.location.origin + '/new-page/',
-						value: rf.destination_url,
-						onInput: function (e) { rf.destination_url = e.target.value; }
-					})
-				]) : null,
-				h('div', { style: 'display:flex;gap:8px;' }, [
+				hasTarget ? destinationField('vsa-redirect-target', form) : null,
+				redirectSelect('status_code', 'Type', REDIRECT_TYPES),
+				redirectSelect('match_type', 'Applies To', REDIRECT_MATCHES, REDIRECT_HELP[form.match_type]),
+				redirectSelect('status', 'Status', { active: 'On', inactive: 'Off (kept, but not used)' }),
+				h('div', { className: 'vsa-seo-button-row' }, [
 					h('button', {
 						type: 'button',
 						className: 'button button-primary',
-						onClick: async function () {
-							try {
-								const res = await apiPost('redirects', rf);
-								state.redirectForm = { id: 0, source_url: '', match_type: 'exact', destination_url: '', status_code: 301, status: 'active' };
-								showNotice((res && res.message) || 'Saved.', false);
+						onClick: function () {
+							runAndReport(async function () {
+								const res = await apiPost('redirects', form);
+								state.redirectForm = Object.assign({}, NEW_REDIRECT);
 								loadRedirects();
-							} catch (err) {
-								showNotice(err.message, true);
-							}
+								return res;
+							});
 						}
-					}, rf.id ? 'Update Redirect' : 'Add Redirect'),
-					rf.id ? h('button', {
+					}, form.id ? 'Save Redirect' : 'Add Redirect'),
+					form.id ? h('button', {
 						type: 'button',
 						className: 'button button-secondary',
 						onClick: function () {
-							state.redirectForm = { id: 0, source_url: '', match_type: 'exact', destination_url: '', status_code: 301, status: 'active' };
+							state.redirectForm = Object.assign({}, NEW_REDIRECT);
 							render();
 						}
-					}, 'Cancel Edit') : null
+					}, 'Cancel') : null
 				])
 			]),
 			h('div', { className: 'vsa-seo-filter-bar' }, [
-				h('input', {
-					type: 'search',
-					className: 'vsa-seo-search-input',
-					placeholder: 'Search redirects...',
-					value: state.redirectsData.search,
-					onInput: function (e) { state.redirectsData.search = e.target.value; },
-					onKeyDown: function (e) { if (e.key === 'Enter') { state.redirectsData.page = 1; loadRedirects(); } }
-				}),
-				h('div', { style: 'display:flex;gap:8px;' }, [
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: function () { state.redirectsData.page = 1; loadRedirects(); }
-					}, 'Search'),
+				h('div', { className: 'vsa-seo-button-row' }, [
+					h('input', {
+						type: 'search',
+						className: 'vsa-seo-search-input',
+						placeholder: 'Search redirects...',
+						'aria-label': 'Search redirects',
+						id: 'vsa-redirect-search',
+						value: list.search,
+						onInput: function (e) { list.search = e.target.value; },
+						onKeyDown: function (e) { if (e.key === 'Enter') { search(); } }
+					}),
+					h('button', { type: 'button', className: 'button button-secondary', onClick: search }, 'Search')
+				])
+			]),
+			dataTable([['Old Address', '', true], ['Applies To'], ['New Address', '', true], ['Type'], ['Used'], ['Status'], ['Actions']], rows),
+			pager(list, function (to) { list.page = to; loadRedirects(); }),
+			h('details', { className: 'vsa-seo-more', open: state.csvImportText ? 'open' : null }, [
+				h('summary', null, 'Many redirects at once (CSV file)'),
+				h('p', null, 'Download all redirects to a file, for example to change them in a spreadsheet, and read the file in again. Each line has these columns: old address, exact/prefix/regex, new address, type, active/inactive.'),
+				h('div', { className: 'vsa-seo-button-row' }, [
 					h('button', {
 						type: 'button',
 						className: 'button button-secondary',
 						onClick: async function () {
 							try {
-								const res = await apiGet('redirects/csv');
-								const blob = new Blob([res.csv || ''], { type: 'text/csv;charset=utf-8;' });
-								const a = document.createElement('a');
-								a.href = URL.createObjectURL(blob);
-								a.download = 'vsa-seo-redirects.csv';
-								a.click();
+								downloadFile('vsa-seo-redirects.csv', (await apiGet('redirects/csv')).csv, 'text/csv');
 							} catch (err) {
 								showNotice(err.message, true);
 							}
 						}
-					}, 'Export CSV')
-				])
-			]),
-			h('div', { className: 'vsa-seo-table-wrap' }, [
-				h('table', { className: 'vsa-seo-table' }, [
-					h('thead', null, [
-						h('tr', null, [
-							h('th', null, 'Source'),
-							h('th', null, 'Match'),
-							h('th', null, 'Destination'),
-							h('th', null, 'Code'),
-							h('th', null, 'Hits'),
-							h('th', null, 'Status'),
-							h('th', null, 'Actions')
-						])
-					]),
-					h('tbody', null, rows)
-				])
-			]),
-			h('div', { className: 'vsa-seo-section-card', style: 'margin-top:18px;' }, [
-				h('h3', null, 'Import Redirects from CSV'),
-				h('p', { className: 'vsa-seo-help', style: 'margin-bottom:8px;' }, 'Format: source_url,match_type,destination_url,status_code,status'),
+					}, 'Download CSV'),
+					h('button', {
+						type: 'button',
+						className: 'button button-secondary',
+						onClick: function () {
+							chooseFile('.csv', async function (file) {
+								state.csvImportText = await file.text();
+								render();
+							});
+						}
+					}, 'Choose File')
+				]),
 				h('textarea', {
 					rows: 4,
-					style: 'width:100%;max-width:720px;font-family:monospace;font-size:12px;',
-					placeholder: '/old-link,exact,' + window.location.origin + '/new-link/,301,active',
+					className: 'vsa-seo-csv',
+					id: 'vsa-redirect-csv',
+					'aria-label': 'Redirects as CSV',
+					placeholder: '/old-page/,exact,/new-page/,301,active',
 					onInput: function (e) { state.csvImportText = e.target.value; }
 				}, state.csvImportText),
-				h('div', { style: 'margin-top:8px;' }, [
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: async function () {
-							try {
-								const res = await apiPost('redirects/csv', { csv: state.csvImportText });
-								state.csvImportText = '';
-								showNotice((res && res.message) || 'Imported.', false);
-								loadRedirects();
-							} catch (err) {
-								showNotice(err.message, true);
-							}
-						}
-					}, 'Import CSV Rules')
-				])
+				h('button', {
+					type: 'button',
+					className: 'button button-primary',
+					onClick: function () {
+						runAndReport(async function () {
+							const res = await apiPost('redirects/csv', { csv: state.csvImportText });
+							state.csvImportText = '';
+							loadRedirects();
+							return res;
+						});
+					}
+				}, 'Import These Redirects')
 			])
 		]);
 	}
@@ -1856,24 +2425,23 @@
 			load404Logs();
 		}
 
-		const rows = state.logs404Data.items.length
-			? state.logs404Data.items.map(function (item) {
+		const list = state.logs404Data;
+		const quick = state.quickRedirect;
+		const search = function () { list.page = 1; load404Logs(); };
+
+		const rows = list.items.length
+			? list.items.map(function (item) {
 				return h('tr', null, [
 					h('td', null, h('code', null, item.url)),
-					h('td', null, String(item.hits || 1)),
-					h('td', null, item.last_seen || ''),
-					h('td', null, item.referrer || '—'),
+					h('td', null, fmtNum(item.hits)),
+					h('td', null, localTime(item.last_seen)),
+					h('td', null, item.referrer || '\u2013'),
 					h('td', { className: 'vsa-seo-actions-cell' }, h('div', { className: 'vsa-seo-row-actions' }, [
 						h('button', {
 							type: 'button',
 							className: 'button button-primary button-small',
 							onClick: function () {
-								state.quickRedirect = {
-									log_404_id: Number(item.id),
-									source_url: item.url,
-									destination_url: '',
-									status_code: 301
-								};
+								state.quickRedirect = { log_404_id: Number(item.id), source_url: item.url, destination_url: '' };
 								window.scrollTo({ top: 0, behavior: 'smooth' });
 								render();
 							}
@@ -1893,63 +2461,47 @@
 					]))
 				]);
 			})
-			: [h('tr', null, [h('td', { colSpan: 5 }, 'No 404 errors logged yet.')])];
+			: [h('tr', null, [h('td', { colSpan: 5 }, list.search ? 'No entry matches this search.' : 'Nothing here yet. That is good news: nobody has opened a missing page.')])];
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, '404 Monitor (Aggregated & Auto-Pruned)'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Grouped by unique URL and pruned daily to keep shared-hosting databases fast.')
+					h('h2', null, '404 Monitor'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Addresses that somebody tried to open but that do not exist. If one of your pages used to be there, or a link has a typing error, press "Redirect". You can ignore the rest: robots often try addresses at random.')
 				]),
-				h('button', {
+				list.items.length ? h('button', {
 					type: 'button',
 					className: 'button button-secondary',
-					onClick: async function () {
-						if (!window.confirm('Clear all logged 404 entries?')) return;
-						try {
-							const res = await apiDelete('404-logs');
-							showNotice((res && res.message) || 'Cleared.', false);
-							load404Logs();
-						} catch (err) {
-							showNotice(err.message, true);
+					onClick: function () {
+						if (window.confirm('Delete all entries of this list?')) {
+							runAndReport(async function () {
+								const res = await apiDelete('404-logs');
+								load404Logs();
+								return res;
+							});
 						}
 					}
-				}, 'Clear All 404 Logs')
+				}, 'Clear the List') : null
 			]),
-			state.quickRedirect ? h('div', { className: 'vsa-seo-section-card', style: 'margin-bottom:16px;border-color:#93c5fd;background:#eff6ff;' }, [
-				h('h3', null, 'Create 1-Click Redirect for ' + state.quickRedirect.source_url),
-				h('div', { className: 'vsa-seo-field' }, [
-					h('label', null, 'Destination URL'),
-					h('input', {
-						type: 'url',
-						placeholder: window.location.origin + '/target-page/',
-						value: state.quickRedirect.destination_url,
-						onInput: function (e) { state.quickRedirect.destination_url = e.target.value; }
-					})
-				]),
-				h('div', { style: 'display:flex;gap:8px;' }, [
+			moduleOffNotice('monitor_404', 'The 404 Monitor module is off, so nothing new is added to this list.'),
+			quick ? h('div', { className: 'vsa-seo-section-card is-info', style: 'margin-bottom:16px;' }, [
+				h('h3', null, 'Where should visitors of ' + quick.source_url + ' go?'),
+				moduleOffNotice('redirections', 'The Redirections module is off, so this redirect would not work.'),
+				destinationField('vsa-quick-target', quick),
+				h('div', { className: 'vsa-seo-button-row' }, [
 					h('button', {
 						type: 'button',
 						className: 'button button-primary',
-						onClick: async function () {
-							try {
-								const res = await apiPost('redirects', {
-									source_url: state.quickRedirect.source_url,
-									match_type: 'exact',
-									destination_url: state.quickRedirect.destination_url,
-									status_code: 301,
-									status: 'active',
-									log_404_id: state.quickRedirect.log_404_id
-								});
+						onClick: function () {
+							runAndReport(async function () {
+								const res = await apiPost('redirects', Object.assign({}, NEW_REDIRECT, quick));
 								state.quickRedirect = null;
 								state.redirectsData.loaded = false;
-								showNotice((res && res.message) || 'Redirect created.', false);
 								load404Logs();
-							} catch (err) {
-								showNotice(err.message, true);
-							}
+								return res;
+							});
 						}
-					}, 'Create 301 Redirect & Remove 404'),
+					}, 'Create Redirect'),
 					h('button', {
 						type: 'button',
 						className: 'button button-secondary',
@@ -1958,120 +2510,68 @@
 				])
 			]) : null,
 			h('div', { className: 'vsa-seo-filter-bar' }, [
-				h('input', {
-					type: 'search',
-					className: 'vsa-seo-search-input',
-					placeholder: 'Filter 404 URLs...',
-					value: state.logs404Data.search,
-					onInput: function (e) { state.logs404Data.search = e.target.value; },
-					onKeyDown: function (e) { if (e.key === 'Enter') { state.logs404Data.page = 1; load404Logs(); } }
-				}),
-				h('div', { style: 'display:flex;gap:8px;' }, [
-					h('select', {
-						onChange: function (e) { state.logs404Data.orderby = e.target.value; load404Logs(); }
-					}, [
-						h('option', { value: 'last_seen', selected: state.logs404Data.orderby === 'last_seen' }, 'Sort by Latest'),
-						h('option', { value: 'hits', selected: state.logs404Data.orderby === 'hits' }, 'Sort by Most Hits')
-					]),
-					h('button', {
-						type: 'button',
-						className: 'button button-secondary',
-						onClick: function () { state.logs404Data.page = 1; load404Logs(); }
-					}, 'Search')
+				h('div', { className: 'vsa-seo-button-row' }, [
+					h('input', {
+						type: 'search',
+						className: 'vsa-seo-search-input',
+						placeholder: 'Search addresses...',
+						'aria-label': 'Search addresses',
+						id: 'vsa-404-search',
+						value: list.search,
+						onInput: function (e) { list.search = e.target.value; },
+						onKeyDown: function (e) { if (e.key === 'Enter') { search(); } }
+					}),
+					h('button', { type: 'button', className: 'button button-secondary', onClick: search }, 'Search')
+				]),
+				h('select', {
+					'aria-label': 'Order',
+					onChange: function (e) { list.orderby = e.target.value; search(); }
+				}, [
+					h('option', { value: 'last_seen', selected: list.orderby === 'last_seen' }, 'Latest first'),
+					h('option', { value: 'hits', selected: list.orderby === 'hits' }, 'Most visits first')
 				])
 			]),
-			h('div', { className: 'vsa-seo-table-wrap' }, [
-				h('table', { className: 'vsa-seo-table' }, [
-					h('thead', null, [
-						h('tr', null, [
-							h('th', null, 'Missing URL'),
-							h('th', null, 'Hits'),
-							h('th', null, 'Last Seen (UTC)'),
-							h('th', null, 'Referrer'),
-							h('th', null, 'Actions')
-						])
-					]),
-					h('tbody', null, rows)
-				])
-			])
+			dataTable([['Missing Address', '', true], ['Visits'], ['Last Visit'], ['Came From', '', true], ['Actions']], rows),
+			pager(list, function (to) { list.page = to; load404Logs(); })
 		]);
 	}
 
 	function renderIntegrationsTab() {
-		const aiEnabled = Boolean(state.modules.content_ai);
+		const ai = state.integrations;
+		const isGemini = ai.ai_provider !== 'openai';
+		const prefix = isGemini ? 'gemini' : 'openai';
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Optional BYOK Content AI'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Bring your own API keys. Keys stay strictly on your WordPress server and are never exposed in public pages.')
+					h('h2', null, 'Content AI'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Suggests titles, descriptions, questions and outlines while you write. It is optional and works with a key of your own from Google Gemini or OpenAI.')
 				])
 			]),
+			moduleOffNotice('content_ai', 'The Content AI module is off, so the editor shows no AI buttons.'),
 			h('div', { className: 'vsa-seo-form-grid' }, [
 				h('div', { className: 'vsa-seo-section-card' }, [
-					h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;' }, [
-						h('h3', { style: 'margin:0;' }, 'BYOK Content AI (Google Gemini / OpenAI)'),
-						!aiEnabled ? h('button', {
-							type: 'button',
-							className: 'button button-secondary button-small',
-							onClick: function () {
-								state.modules.content_ai = true;
-								saveSection('modules');
-							}
-						}, 'Enable Content AI Module') : h('span', { className: 'vsa-seo-status-chip is-ready' }, 'Module Enabled')
+					h('h3', null, 'Your Key'),
+					selectField('integrations', 'ai_provider', 'Provider', [['gemini', 'Google Gemini (has a free plan)'], ['openai', 'OpenAI (paid)']]),
+					h('ol', { className: 'vsa-seo-steps' }, [
+						h('li', null, isGemini
+							? ['Open ', outLink('https://aistudio.google.com/apikey', 'Google AI Studio'), ' and sign in with your Google account.']
+							: ['Open ', outLink('https://platform.openai.com/api-keys', 'the keys page of OpenAI'), ' and sign in.']),
+						h('li', null, 'Create a key and copy it.'),
+						h('li', null, 'Paste it here and press "Save Changes". Then press "Test the Saved Key".')
 					]),
-					h('div', { className: 'vsa-seo-guide-box' }, [
-						h('h4', null, 'Beginner Guide: How to Get Your Free AI API Key'),
-						h('ol', null, [
-							h('li', null, [h('strong', null, 'Google Gemini (Free Tier Recommended): '), 'Click "Get Free Gemini API Key" below, sign in with Google, click "Create API key", copy it, and paste it into Gemini API Key.']),
-							h('li', null, [h('strong', null, 'OpenAI (Optional Alternative): '), 'Click "Get OpenAI API Key", create a secret key, and select OpenAI as your AI Provider.']),
-							h('li', null, 'Click "Save Changes", then click "Test Saved AI Key" to verify everything works before editing posts.')
-						]),
-						h('div', { className: 'vsa-seo-guide-actions' }, [
-							h('a', {
-								href: 'https://aistudio.google.com/apikey',
-								target: '_blank',
-								rel: 'noopener noreferrer',
-								className: 'button button-primary button-small'
-							}, 'Get Free Gemini API Key ↗'),
-							h('a', {
-								href: 'https://platform.openai.com/api-keys',
-								target: '_blank',
-								rel: 'noopener noreferrer',
-								className: 'button button-secondary button-small'
-							}, 'Get OpenAI API Key ↗'),
-							h('button', {
-								type: 'button',
-								className: 'button button-secondary button-small',
-								disabled: state.isSaving,
-								onClick: async function () {
-									try {
-										const res = await apiPost('ai/test', {});
-										showNotice((res && res.message) || 'AI connection verified!', false);
-									} catch (err) {
-										showNotice(err.message || cfg.i18n.error, true);
-									}
-								}
-							}, 'Test Saved AI Key')
-						])
-					]),
-					h('div', { className: 'vsa-seo-field' }, [
-						h('label', { for: 'vsa-ai-provider' }, 'AI Provider'),
-						h('select', {
-							id: 'vsa-ai-provider',
-							onChange: function (e) {
-								state.integrations.ai_provider = e.target.value;
-								render();
-							}
-						}, [
-							h('option', { value: 'gemini', selected: state.integrations.ai_provider === 'gemini' }, 'Google Gemini (Free Tier Available)'),
-							h('option', { value: 'openai', selected: state.integrations.ai_provider === 'openai' }, 'OpenAI')
-						])
-					]),
-					textField('integrations', 'gemini_api_key', 'Gemini API Key', 'Masked when saved. Clear and enter a new value to replace.', 'password'),
-					textField('integrations', 'gemini_model', 'Gemini Model', 'Default: gemini-3.5-flash-lite'),
-					textField('integrations', 'openai_api_key', 'OpenAI API Key', 'Masked when saved. Clear and enter a new value to replace.', 'password'),
-					textField('integrations', 'openai_model', 'OpenAI Model', 'Default: gpt-4o-mini')
+					textField('integrations', prefix + '_api_key', 'Key', { type: 'password', help: 'The key is stored on your server and never shown on public pages. To use another one, replace the text in this field.' }),
+					textField('integrations', prefix + '_model', 'Model', { help: 'Leave this as it is, unless you know that you want another model. An empty field brings back the recommended one.' }),
+					h('button', {
+						type: 'button',
+						className: 'button button-secondary',
+						disabled: state.isSaving || isSectionDirty('integrations'),
+						onClick: function () { runAction('ai/test', {}); }
+					}, 'Test the Saved Key')
+				]),
+				h('div', { className: 'vsa-seo-section-card' }, [
+					h('h3', null, 'What Is Sent'),
+					h('p', null, 'When you press one of the AI buttons in the editor, the title, the focus keyword and the first 800 characters of the post are sent to the provider that you have chosen. Nothing is sent at any other time.')
 				])
 			]),
 			buildActionBar('integrations', function () { saveSection('integrations'); })
@@ -2086,8 +2586,8 @@
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Role & Capability Manager'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Control which WordPress roles can access each SEO feature. Administrator retains settings access to prevent lockout.')
+					h('h2', null, 'Role Manager'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Decides what the users of your site may do in this plugin. Administrators can always change the settings.')
 				])
 			]),
 			h('div', { className: 'vsa-seo-table-wrap' }, [
@@ -2133,7 +2633,7 @@
 								saveRoles('reset');
 							}
 						}
-					}, 'Reset Defaults')
+					}, 'Back to the Defaults')
 				]
 			)
 		]);
@@ -2143,8 +2643,8 @@
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
-					h('h2', null, 'Credits, Philosophy & Support'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Built for the WordPress community with zero subscriptions, zero feature paywalls, and zero upgrade nags.')
+					h('h2', null, 'Credits & Support'),
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Every feature is free: there is no paid version, no subscription and no advertising.')
 				])
 			]),
 			h('div', { className: 'vsa-seo-credits-card' }, [
@@ -2159,13 +2659,13 @@
 				}),
 				h('div', null, [
 					h('h3', { style: 'margin-top:0;' }, 'VSA Smart SEO Suite'),
-					h('p', null, 'An open-source, full-featured SEO suite crafted for educators, bloggers, WooCommerce stores, and agencies running on shared cPanel hosting or cloud VPS servers.'),
+					h('p', null, 'An open-source SEO plugin for teachers, bloggers, shops and agencies. It also runs well on shared hosting.'),
 					h('ul', { className: 'vsa-seo-credits-list' }, [
-						h('li', null, [h('strong', null, 'Developers: '), 'Prof. Dattaraj S. Vidyasagar & Prof. Yash Vidyasagar']),
+						h('li', null, [h('strong', null, 'Developers: '), 'Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar']),
 						h('li', null, [h('strong', null, 'Organization: '), 'Vidyasagar Academy']),
 						h('li', null, [
 							h('strong', null, 'Website: '),
-							h('a', { href: 'https://vsa.edu.in/', target: '_blank', rel: 'noopener noreferrer' }, 'https://vsa.edu.in/')
+							h('a', { href: 'https://vsa.edu.in/software/', target: '_blank', rel: 'noopener noreferrer' }, 'https://vsa.edu.in/software/')
 						]),
 						h('li', null, [
 							h('strong', null, 'GitHub Repository: '),
@@ -2176,7 +2676,7 @@
 							h('a', { href: 'https://github.com/dsvakola/VSA-Smart-SEO-Suite/blob/main/privacy-policy.md', target: '_blank', rel: 'noopener noreferrer' }, 'privacy-policy.md')
 						]),
 						h('li', null, [
-							h('strong', null, 'Support Email: '),
+							h('strong', null, 'Questions and Help: '),
 							h('a', { href: 'mailto:softinquiry@vsa.edu.in' }, 'softinquiry@vsa.edu.in')
 						]),
 						h('li', null, [h('strong', null, 'License: '), 'GNU General Public License v3.0 or later (GPLv3+)'])
@@ -2186,100 +2686,127 @@
 		]);
 	}
 
+	const tabLinks = Array.from(document.querySelectorAll('.vsa-seo-tab'));
+	const menuLinks = Array.from(document.querySelectorAll('#toplevel_page_vsa-smart-seo-suite .wp-submenu a'));
+
+	/** Returns the tab that an address leads to. Without a name, it is the first one that the user may open. */
+	function tabOfAddress(url) {
+		return new URL(url).searchParams.get('tab') || tabLinks[0].getAttribute('data-tab');
+	}
+
+	/** Marks the current tab, also in the menu of WordPress. */
 	function syncTabLinks() {
-		const tabLinks = document.querySelectorAll('.vsa-seo-tab');
 		tabLinks.forEach(function (link) {
-			const slug = link.getAttribute('data-tab');
-			link.classList.toggle('is-active', slug === state.activeTab);
+			const isCurrent = link.getAttribute('data-tab') === state.activeTab;
+			link.classList.toggle('is-active', isCurrent);
+			if (isCurrent) {
+				link.setAttribute('aria-current', 'page');
+			} else {
+				link.removeAttribute('aria-current');
+			}
+		});
+		menuLinks.forEach(function (link) {
+			const isCurrent = tabOfAddress(link.href) === state.activeTab;
+			link.classList.toggle('current', isCurrent);
+			link.parentNode.classList.toggle('current', isCurrent);
 		});
 	}
 
+	/** Shows a tab. What the last one reported is no longer of interest, and its changes can touch the site check. */
+	function showTab(slug) {
+		state.activeTab = slug;
+		state.savedModule = '';
+		state.siteCheck.stale = true;
+		if (banner) {
+			banner.hidden = true;
+		}
+		render();
+	}
+
 	function bindTabNavigation() {
-		const tabLinks = document.querySelectorAll('.vsa-seo-tab');
 		tabLinks.forEach(function (link) {
 			link.addEventListener('click', function (e) {
-				const slug = link.getAttribute('data-tab');
-				if (!slug) {
-					return;
+				if (e.ctrlKey || e.metaKey || e.shiftKey) {
+					return; // Opens a new tab or window of the browser.
 				}
 				e.preventDefault();
-				state.activeTab = slug;
-				if (window.history && window.history.pushState) {
-					window.history.pushState({ tab: slug }, '', link.href);
-				}
-				render();
+				window.history.pushState(null, '', link.href);
+				showTab(link.getAttribute('data-tab'));
 			});
 		});
 
 		window.addEventListener('popstate', function () {
-			const params = new URLSearchParams(window.location.search);
-			state.activeTab = params.get('tab') || 'dashboard';
-			render();
+			showTab(tabOfAddress(window.location.href));
 		});
 	}
 
-	function render() {
-		syncTabLinks();
-		root.innerHTML = '';
+	const views = {
+		dashboard: renderDashboardTab,
+		wizard: renderWizardTab,
+		general: renderGeneralTab,
+		titles: renderTitlesTab,
+		statistics: renderStatisticsTab,
+		audit: renderAuditTab,
+		related: renderRelatedTab,
+		sitemaps: renderSitemapsTab,
+		redirections: renderRedirectionsTab,
+		monitor404: renderMonitor404Tab,
+		integrations: renderIntegrationsTab,
+		import: renderImportTab,
+		roles: renderRolesTab,
+		credits: renderCreditsTab
+	};
+	let isRendering = false;
+	let renderAgain = false;
 
-		let view;
-		switch (state.activeTab) {
-			case 'dashboard':
-				view = renderDashboardTab();
-				break;
-			case 'wizard':
-				view = renderWizardTab();
-				break;
-			case 'general':
-				view = renderGeneralTab();
-				break;
-			case 'titles':
-				view = renderTitlesTab();
-				break;
-			case 'statistics':
-				view = renderStatisticsTab();
-				break;
-			case 'audit':
-				view = renderAuditTab();
-				break;
-			case 'related':
-				view = renderRelatedTab();
-				break;
-			case 'sitemaps':
-				view = renderSitemapsTab();
-				break;
-			case 'redirections':
-				view = renderRedirectionsTab();
-				break;
-			case 'monitor404':
-				view = renderMonitor404Tab();
-				break;
-			case 'integrations':
-				view = renderIntegrationsTab();
-				break;
-			case 'import':
-				view = renderImportTab();
-				break;
-			case 'roles':
-				view = renderRolesTab();
-				break;
-			case 'credits':
-				view = renderCreditsTab();
-				break;
-			default:
-				view = renderDashboardTab();
-				break;
+	/**
+	 * Draws the current tab. A tab may start to load its data while it is drawn and ask for a new drawing: that one
+	 * waits until the first is complete. The field in use keeps the focus and the position of the cursor.
+	 */
+	function render() {
+		if (isRendering) {
+			renderAgain = true;
+			return;
+		}
+		const field = root.contains(document.activeElement) ? document.activeElement : null;
+		const fieldId = field ? field.id : '';
+		const cursor = field && typeof field.selectionStart === 'number' ? [field.selectionStart, field.selectionEnd] : null;
+
+		isRendering = true;
+		try {
+			syncTabLinks();
+			root.replaceChildren((views[state.activeTab] || renderDashboardTab)());
+		} finally {
+			isRendering = false;
 		}
 
-		root.appendChild(view);
+		const again = fieldId ? document.getElementById(fieldId) : null;
+		if (again) {
+			again.focus({ preventScroll: true });
+			if (cursor && typeof again.selectionStart === 'number') {
+				again.setSelectionRange(cursor[0], cursor[1]);
+			}
+		}
+		if (renderAgain) {
+			renderAgain = false;
+			render();
+		}
 	}
+
+	window.addEventListener('beforeunload', function (e) {
+		if (Object.keys(snapshots).some(isSectionDirty)) {
+			e.preventDefault();
+		}
+	});
 
 	bindTabNavigation();
 	render();
-	// Warm the importer detection in the background so the Import tab opens instantly.
-	window.setTimeout(function () {
-		if (!state.importDetect) {
-			loadImportDetect();
-		}
-	}, 400);
+	if (cfg.canManage) {
+		// Look for data of other SEO plugins in the background, so that the Import tab opens at once.
+		window.setTimeout(function () {
+			if (!state.importDetect) {
+				loadImportDetect();
+			}
+		}, 400);
+	}
 })();

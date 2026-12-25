@@ -1,390 +1,275 @@
+/**
+ * Dialog with a preview of the page in Google, on Facebook and on X, and the fields to change it.
+ */
 (function (window) {
 	'use strict';
 
-	function el(tag, attrs, children) {
-		const node = document.createElement(tag);
-		if (attrs) {
-			Object.keys(attrs).forEach(function (k) {
-				const v = attrs[k];
-				if (k === 'className') {
-					node.className = v;
-				} else if (k === 'checked' || k === 'disabled' || k === 'selected') {
-					node[k] = Boolean(v);
-				} else if (k.indexOf('on') === 0 && typeof v === 'function') {
-					node.addEventListener(k.slice(2).toLowerCase(), v);
-				} else if (v !== null && v !== undefined) {
-					node.setAttribute(k, String(v));
-				}
-			});
-		}
-		if (Array.isArray(children)) {
-			children.forEach(function (c) {
-				if (c === null || c === undefined || c === false) {
+	const { el, field, select, openDialog } = window.VsaSeoCommon;
+	const { resolveVariables, textLength } = window.VsaSeoAnalyzer;
+	const { TEXT, getContext, pageUrl } = window.VsaSeoEditor;
+	const cfg = window.vsaSeoEditorData;
+
+	const VARIABLES = [
+		['%title%', 'Title', 'The title of this page'],
+		['%sep%', 'Separator', 'The sign between two parts, for example a dash'],
+		['%sitename%', 'Site name', 'The name of your website'],
+		['%category%', 'Category', 'The first category of this post'],
+		['%currentyear%', 'Year', 'The current year']
+	];
+
+	function cut(text, limit) {
+		return textLength(text) > limit ? Array.from(text).slice(0, limit - 3).join('') + '...' : text;
+	}
+
+	/** A bar that shows whether a text has a good length. */
+	function lengthMeter(min, max) {
+		const fill = el('div');
+		const count = el('p', { className: 'vsa-seo-help' });
+		return {
+			node: el('div', null, [el('div', { className: 'vsa-seo-meter' }, fill), count]),
+			update: function (text) {
+				const length = textLength(text);
+				fill.className = 'vsa-seo-meter-fill ' + (length >= min && length <= max ? 'is-good' : 'is-ok');
+				fill.style.width = Math.min(100, Math.round((length / max) * 100)) + '%';
+				count.textContent = length + ' characters (good: ' + min + ' to ' + max + ')';
+			}
+		};
+	}
+
+	/**
+	 * Pictures that can stand for the page, in the order in which the site chooses one: the featured image, the
+	 * images in the text, the picture in the settings.
+	 */
+	function listPictures(post) {
+		const pictures = [{ url: post.featuredImage }];
+		if (!post.isProtected) {
+			new DOMParser().parseFromString(post.content, 'text/html').querySelectorAll('img[src]').forEach(function (img) {
+				let url;
+				try {
+					url = new URL(img.getAttribute('src'), cfg.siteUrl).href;
+				} catch (e) {
 					return;
 				}
-				if (typeof c === 'string' || typeof c === 'number') {
-					node.appendChild(document.createTextNode(String(c)));
-				} else {
-					node.appendChild(c);
+				if (/^https?:/.test(url) && !/\.svgz?([?#]|$)/i.test(url)) {
+					// "cake-150x150.jpg" is a small copy of "cake.jpg".
+					pictures.push({ url: url.replace(/-\d+x\d+(?=\.\w+$)/, ''), isFromText: true }, { url: url, isFromText: true });
 				}
 			});
-		} else if (typeof children === 'string' || typeof children === 'number') {
-			node.appendChild(document.createTextNode(String(children)));
-		} else if (children instanceof Node) {
-			node.appendChild(children);
 		}
-		return node;
+		return pictures.concat({ url: cfg.defaultSocialImage }).filter(function (picture) { return picture.url; });
 	}
 
-	function open(opts) {
-		const existing = document.getElementById('vsa-seo-snippet-modal');
-		if (existing) {
-			existing.remove();
+	/** Shows the first picture that can be loaded. Icons in the text do not count. */
+	function showPicture(box, pictures) {
+		if (!pictures.length) {
+			box.replaceChildren(el('p', { className: 'vsa-seo-social-empty' }, 'No picture yet. Choose one below or set a featured image.'));
+			return;
 		}
-
-		const state = {
-			tab: opts.initialTab || 'general',
-			device: 'desktop',
-			socialNet: 'facebook',
-			title: opts.title || '',
-			description: opts.description || '',
-			slug: opts.slug || '',
-			social: Object.assign({
-				og_title: '',
-				og_description: '',
-				og_image: '',
-				twitter_title: '',
-				twitter_description: '',
-				twitter_image: '',
-				twitter_card_type: 'summary_large_image',
-				twitter_use_fb: true
-			}, opts.social || {})
-		};
-
-		const backdrop = el('div', { id: 'vsa-seo-snippet-modal', className: 'vsa-seo-modal-backdrop' });
-		const modal = el('div', { className: 'vsa-seo-modal', role: 'dialog', 'aria-modal': 'true' });
-		backdrop.appendChild(modal);
-
-		function closeModal() {
-			backdrop.remove();
-			document.removeEventListener('keydown', onEsc);
-		}
-
-		function onEsc(e) {
-			if (e.key === 'Escape') {
-				closeModal();
-			}
-		}
-
-		document.addEventListener('keydown', onEsc);
-		backdrop.addEventListener('click', function (e) {
-			if (e.target === backdrop) {
-				closeModal();
+		const next = function () { showPicture(box, pictures.slice(1)); };
+		const image = el('img', {
+			alt: '',
+			onError: next,
+			onLoad: function () {
+				if (pictures[0].isFromText && Math.min(image.naturalWidth, image.naturalHeight) < 200) {
+					next();
+				}
 			}
 		});
-
-		function emitChange() {
-			if (typeof opts.onChange === 'function') {
-				opts.onChange({
-					title: state.title,
-					description: state.description,
-					slug: state.slug,
-					social: Object.assign({}, state.social)
-				});
-			}
-		}
-
-		function meterColor(len, minGood, maxGood) {
-			if (len === 0) return 'is-poor';
-			if (len >= minGood && len <= maxGood) return 'is-good';
-			return 'is-ok';
-		}
-
-		function renderBody() {
-			modal.innerHTML = '';
-
-			modal.appendChild(el('div', { className: 'vsa-seo-modal-header' }, [
-				el('h2', null, 'Preview Snippet Editor'),
-				el('button', { type: 'button', className: 'vsa-seo-modal-close', onClick: closeModal, 'aria-label': 'Close' }, '×')
-			]));
-
-			modal.appendChild(el('div', { className: 'vsa-seo-modal-tabs' }, [
-				el('button', {
-					type: 'button',
-					className: 'vsa-seo-modal-tab' + (state.tab === 'general' ? ' is-active' : ''),
-					onClick: function () { state.tab = 'general'; renderBody(); }
-				}, 'General (Google SERP)'),
-				el('button', {
-					type: 'button',
-					className: 'vsa-seo-modal-tab' + (state.tab === 'social' ? ' is-active' : ''),
-					onClick: function () { state.tab = 'social'; renderBody(); }
-				}, 'Social (Facebook & X)')
-			]));
-
-			const body = el('div', { className: 'vsa-seo-modal-body' });
-
-			const ctx = opts.varContext || {};
-			const resolvedTitle = window.VsaSeoAnalyzer.resolveVariables(state.title || opts.defaultTitleTemplate || '%title% %sep% %sitename%', ctx);
-			const resolvedDesc = window.VsaSeoAnalyzer.resolveVariables(state.description || opts.defaultDescTemplate || '%excerpt%', ctx);
-			const displayUrl = (opts.siteUrl || '').replace(/\/$/, '') + '/' + (state.slug || '');
-
-			if (state.tab === 'general') {
-				const deviceBar = el('div', { className: 'vsa-seo-social-switch' }, [
-					el('button', {
-						type: 'button',
-						className: state.device === 'desktop' ? 'is-active' : '',
-						onClick: function () { state.device = 'desktop'; renderBody(); }
-					}, 'Desktop'),
-					el('button', {
-						type: 'button',
-						className: state.device === 'mobile' ? 'is-active' : '',
-						onClick: function () { state.device = 'mobile'; renderBody(); }
-					}, 'Mobile')
-				]);
-
-				const serpCard = el('div', { className: 'vsa-seo-serp-card' + (state.device === 'mobile' ? ' is-mobile' : '') }, [
-					el('div', { className: 'vsa-seo-serp-url' }, displayUrl),
-					el('div', { className: 'vsa-seo-serp-title' }, resolvedTitle.length > 65 ? resolvedTitle.slice(0, 62) + '...' : resolvedTitle),
-					el('div', { className: 'vsa-seo-serp-desc' }, resolvedDesc.length > 160 ? resolvedDesc.slice(0, 157) + '...' : (resolvedDesc || 'Add a meta description to control how search engines summarize this page.'))
-				]);
-
-				const titleMeter = el('div', { className: 'vsa-seo-meter' }, [
-					el('div', {
-						className: 'vsa-seo-meter-fill ' + meterColor(resolvedTitle.length, 30, 60),
-						style: 'width:' + Math.min(100, Math.round((resolvedTitle.length / 65) * 100)) + '%'
-					})
-				]);
-
-				const descMeter = el('div', { className: 'vsa-seo-meter' }, [
-					el('div', {
-						className: 'vsa-seo-meter-fill ' + meterColor(resolvedDesc.length, 70, 160),
-						style: 'width:' + Math.min(100, Math.round((resolvedDesc.length / 160) * 100)) + '%'
-					})
-				]);
-
-				const varTags = ['%title%', '%sep%', '%sitename%', '%category%', '%currentyear%'];
-				const varRow = el('div', { className: 'vsa-seo-var-bar', style: 'margin-bottom:10px;' }, varTags.map(function (tag) {
-					return el('button', {
-						type: 'button',
-						className: 'vsa-seo-var-btn',
-						onClick: function () {
-							state.title = (state.title ? state.title + ' ' : '') + tag;
-							emitChange();
-							renderBody();
-						}
-					}, tag);
-				}));
-
-				body.appendChild(deviceBar);
-				body.appendChild(serpCard);
-
-				body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-					el('label', null, 'SEO Title (' + resolvedTitle.length + ' / 60 chars)'),
-					el('input', {
-						type: 'text',
-						value: state.title,
-						placeholder: opts.defaultTitleTemplate || '%title% %sep% %sitename%',
-						onInput: function (e) {
-							state.title = e.target.value;
-							emitChange();
-							const cardTitle = modal.querySelector('.vsa-seo-serp-title');
-							if (cardTitle) {
-								const nextT = window.VsaSeoAnalyzer.resolveVariables(state.title || opts.defaultTitleTemplate || '%title% %sep% %sitename%', ctx);
-								cardTitle.textContent = nextT.length > 65 ? nextT.slice(0, 62) + '...' : nextT;
-							}
-						}
-					}),
-					titleMeter,
-					varRow
-				]));
-
-				body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-					el('label', null, 'Permalink Slug'),
-					el('input', {
-						type: 'text',
-						value: state.slug,
-						onInput: function (e) {
-							state.slug = e.target.value.toLowerCase().replace(/\s+/g, '-');
-							emitChange();
-						}
-					})
-				]));
-
-				body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-					el('label', null, 'Meta Description (' + resolvedDesc.length + ' / 160 chars)'),
-					el('textarea', {
-						rows: 3,
-						placeholder: 'Enter custom meta description...',
-						onInput: function (e) {
-							state.description = e.target.value;
-							emitChange();
-							const cardDesc = modal.querySelector('.vsa-seo-serp-desc');
-							if (cardDesc) {
-								const nextD = window.VsaSeoAnalyzer.resolveVariables(state.description || opts.defaultDescTemplate || '%excerpt%', ctx);
-								cardDesc.textContent = nextD.length > 160 ? nextD.slice(0, 157) + '...' : nextD;
-							}
-						}
-					}, state.description),
-					descMeter
-				]));
-			} else {
-				const isFb = state.socialNet === 'facebook';
-				const imgUrl = isFb
-					? (state.social.og_image || opts.featuredImage || opts.defaultSocialImage || '')
-					: ((state.social.twitter_use_fb ? state.social.og_image : state.social.twitter_image) || state.social.og_image || opts.featuredImage || opts.defaultSocialImage || '');
-				const cardTitle = isFb
-					? (state.social.og_title || resolvedTitle)
-					: (state.social.twitter_use_fb ? (state.social.og_title || resolvedTitle) : (state.social.twitter_title || resolvedTitle));
-				const cardDesc = isFb
-					? (state.social.og_description || resolvedDesc)
-					: (state.social.twitter_use_fb ? (state.social.og_description || resolvedDesc) : (state.social.twitter_description || resolvedDesc));
-
-				let domain = 'example.com';
-				try {
-					domain = new URL(opts.siteUrl || window.location.origin).hostname.toUpperCase();
-				} catch (e3) {}
-
-				body.appendChild(el('div', { className: 'vsa-seo-social-switch' }, [
-					el('button', {
-						type: 'button',
-						className: isFb ? 'is-active' : '',
-						onClick: function () { state.socialNet = 'facebook'; renderBody(); }
-					}, 'Facebook'),
-					el('button', {
-						type: 'button',
-						className: !isFb ? 'is-active' : '',
-						onClick: function () { state.socialNet = 'twitter'; renderBody(); }
-					}, 'X (Twitter)')
-				]));
-
-				const previewCard = el('div', { className: 'vsa-seo-social-card' }, [
-					isFb ? el('div', { className: 'vsa-seo-fb-top' }, [
-						el('span', { className: 'vsa-seo-fb-avatar' }, (ctx.author || 'A').slice(0, 1).toUpperCase()),
-						el('div', null, [
-							el('strong', null, ctx.author || ctx.siteName || 'Author'),
-							el('div', { style: 'font-size:11px;color:#64748b;' }, 'Just now')
-						])
-					]) : null,
-					imgUrl
-						? el('img', { src: imgUrl, alt: 'Social preview', className: 'vsa-seo-social-img' })
-						: el('div', { className: 'vsa-seo-social-img-empty' }, 'No social image set (using Featured or Default Social Image when available).'),
-					el('div', { className: 'vsa-seo-social-meta' }, [
-						el('div', { className: 'vsa-seo-social-domain' }, domain),
-						el('div', { className: 'vsa-seo-social-title' }, cardTitle),
-						el('div', { className: 'vsa-seo-social-desc' }, cardDesc.length > 140 ? cardDesc.slice(0, 137) + '...' : cardDesc)
-					])
-				]);
-
-				body.appendChild(previewCard);
-
-				if (!isFb) {
-					body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-						el('label', { className: 'vsa-seo-checkbox-label' }, [
-							el('input', {
-								type: 'checkbox',
-								checked: Boolean(state.social.twitter_use_fb),
-								onChange: function (e) {
-									state.social.twitter_use_fb = e.target.checked;
-									emitChange();
-									renderBody();
-								}
-							}),
-							'Use data from Facebook tab'
-						])
-					]));
-
-					body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-						el('label', null, 'X / Twitter Card Type'),
-						el('select', {
-							onChange: function (e) {
-								state.social.twitter_card_type = e.target.value;
-								emitChange();
-							}
-						}, [
-							el('option', { value: 'summary_large_image', selected: state.social.twitter_card_type === 'summary_large_image' }, 'Summary Card with Large Image'),
-							el('option', { value: 'summary', selected: state.social.twitter_card_type === 'summary' }, 'Summary Card')
-						])
-					]));
-				}
-
-				const imgKey = isFb ? 'og_image' : 'twitter_image';
-				const titleKey = isFb ? 'og_title' : 'twitter_title';
-				const descKey = isFb ? 'og_description' : 'twitter_description';
-				const disabledTw = !isFb && state.social.twitter_use_fb;
-
-				if (!disabledTw) {
-					body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-						el('label', null, (isFb ? 'Facebook' : 'X / Twitter') + ' Image URL'),
-						el('div', { style: 'display:flex;gap:8px;' }, [
-							el('input', {
-								type: 'url',
-								value: state.social[imgKey] || '',
-								onInput: function (e) {
-									state.social[imgKey] = e.target.value;
-									emitChange();
-								}
-							}),
-							el('button', {
-								type: 'button',
-								className: 'button button-secondary',
-								onClick: function () {
-									if (!window.wp || !window.wp.media) {
-										return;
-									}
-									const frame = window.wp.media({ title: 'Select Social Image', multiple: false });
-									frame.on('select', function () {
-										const att = frame.state().get('selection').first().toJSON();
-										if (att && att.url) {
-											state.social[imgKey] = att.url;
-											emitChange();
-											renderBody();
-										}
-									});
-									frame.open();
-								}
-							}, 'Upload Image')
-						])
-					]));
-
-					body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-						el('label', null, (isFb ? 'Facebook' : 'X / Twitter') + ' Title'),
-						el('input', {
-							type: 'text',
-							value: state.social[titleKey] || '',
-							placeholder: resolvedTitle,
-							onInput: function (e) {
-								state.social[titleKey] = e.target.value;
-								emitChange();
-							}
-						})
-					]));
-
-					body.appendChild(el('div', { className: 'vsa-seo-field-stack' }, [
-						el('label', null, (isFb ? 'Facebook' : 'X / Twitter') + ' Description'),
-						el('textarea', {
-							rows: 2,
-							placeholder: resolvedDesc,
-							onInput: function (e) {
-								state.social[descKey] = e.target.value;
-								emitChange();
-							}
-						}, state.social[descKey] || '')
-					]));
-				}
-			}
-
-			body.appendChild(el('div', { style: 'display:flex;justify-content:flex-end;margin-top:14px;' }, [
-				el('button', { type: 'button', className: 'button button-primary', onClick: closeModal }, 'Done')
-			]));
-
-			modal.appendChild(body);
-		}
-
-		renderBody();
-		document.body.appendChild(backdrop);
+		image.src = pictures[0].url;
+		box.replaceChildren(image);
 	}
 
-	window.VsaSeoPreviewModal = {
-		open: open
-	};
+	/**
+	 * Opens the dialog.
+	 *
+	 * opts: tab ("search" or "social"), post, values (settings of the post) and onChange(patch), which receives every
+	 * change as { title }, { description }, { social } or { slug }.
+	 */
+	function open(opts) {
+		const { post } = opts;
+		const context = getContext(post);
+		const state = {
+			tab: opts.tab,
+			device: 'desktop',
+			network: 'og',
+			title: opts.values.title,
+			description: opts.values.description,
+			social: opts.values.social,
+			slug: post.slug
+		};
+		const { box, show, close } = openDialog('vsa-seo-snippet-modal', '', 'Search and Social Preview');
+		let refresh = null;
+
+		function change(patch) {
+			Object.assign(state, patch);
+			opts.onChange(patch);
+			refresh();
+		}
+
+		function changeSocial(key, value) {
+			const patch = {};
+			patch[key] = value;
+			change({ social: Object.assign({}, state.social, patch) });
+		}
+
+		function resolve(own, template) {
+			return resolveVariables(own || template, context);
+		}
+
+		/** Buttons of which one is pressed. "key" is the part of the state that they change. */
+		function switcher(className, key, options) {
+			return el('div', { className: className, 'data-switch': key }, options.map(function (option) {
+				const isActive = state[key] === option[0];
+				return el('button', {
+					type: 'button',
+					className: isActive ? 'is-active' : '',
+					'aria-pressed': isActive,
+					onClick: function () {
+						state[key] = option[0];
+						draw();
+						box.querySelector('[data-switch="' + key + '"] .is-active').focus();
+					}
+				}, option[1]);
+			}));
+		}
+
+		function drawSearch() {
+			const card = { url: el('div', { className: 'vsa-seo-serp-url' }), title: el('div', { className: 'vsa-seo-serp-title' }), text: el('div', { className: 'vsa-seo-serp-desc' }) };
+			const titleMeter = lengthMeter(30, 60);
+			const textMeter = lengthMeter(70, 160);
+			const title = el('input', {
+				type: 'text',
+				value: state.title,
+				placeholder: resolve('', cfg.titleTemplate),
+				onInput: function () { change({ title: title.value }); }
+			});
+			title.setSelectionRange(state.title.length, state.title.length);
+
+			refresh = function () {
+				const texts = [resolve(state.title, cfg.titleTemplate), resolve(state.description, cfg.descTemplate)];
+				card.url.textContent = pageUrl(state.slug);
+				card.title.textContent = cut(texts[0], 65);
+				card.text.textContent = cut(texts[1], 160) || TEXT.noDescription;
+				titleMeter.update(texts[0]);
+				textMeter.update(texts[1]);
+			};
+
+			return [
+				switcher('vsa-seo-social-switch', 'device', [['desktop', 'Computer'], ['mobile', 'Phone']]),
+				el('div', { className: 'vsa-seo-serp-card' + (state.device === 'mobile' ? ' is-mobile' : '') }, [card.url, card.title, card.text]),
+				el('p', { className: 'vsa-seo-help' }, 'This is how the page can look in Google. Sometimes Google chooses another title or text.'),
+				field('SEO title', title, 'Leave it empty to use the title shown in grey.'),
+				titleMeter.node,
+				el('div', { className: 'vsa-seo-var-bar' }, [
+					el('span', { className: 'vsa-seo-help' }, 'Insert:'),
+					VARIABLES.map(function (variable) {
+						return el('button', {
+							type: 'button',
+							className: 'vsa-seo-var-btn',
+							title: variable[2],
+							onClick: function () {
+								const before = title.value.slice(0, title.selectionStart);
+								title.setRangeText((/\S$/.test(before) ? ' ' : '') + variable[0], title.selectionStart, title.selectionEnd, 'end');
+								title.focus();
+								change({ title: title.value });
+							}
+						}, variable[1]);
+					})
+				]),
+				field('Description', el('textarea', {
+					rows: 3,
+					placeholder: resolve('', cfg.descTemplate),
+					onInput: function (e) { change({ description: e.target.value }); }
+				}, state.description), 'One or two sentences that make people want to open the page.'),
+				textMeter.node,
+				post.canEditSlug && cfg.urlPattern.indexOf('%slug%') !== -1 ? field('Address of this page (slug)', el('input', {
+					type: 'text',
+					value: state.slug,
+					onInput: function (e) { change({ slug: e.target.value.toLowerCase().replace(/\s+/g, '-') }); },
+					onChange: function (e) { e.target.value = state.slug; }
+				}), 'A few words with hyphens between them. It is best to choose them before you publish the page.') : null
+			];
+		}
+
+		function drawSocial() {
+			const isX = state.network === 'twitter';
+			const isShared = isX && state.social.twitter_use_fb;
+			const card = { picture: el('div', { className: 'vsa-seo-social-picture' }), title: el('div', { className: 'vsa-seo-social-title' }), text: el('div', { className: 'vsa-seo-social-desc' }) };
+			const cardNode = el('div', { className: 'vsa-seo-social-card' }, [
+				card.picture,
+				el('div', { className: 'vsa-seo-social-meta' }, [el('div', { className: 'vsa-seo-social-domain' }, new URL(cfg.siteUrl).hostname), card.title, card.text])
+			]);
+			const automatic = [resolve(state.title, cfg.titleTemplate), resolve(state.description, cfg.descTemplate)];
+			// X uses each text of the Facebook tab that it has none of its own for, just as on the site.
+			const read = function (key) { return (isX && !isShared && state.social['twitter_' + key]) || state.social['og_' + key]; };
+			let shown = null;
+
+			refresh = function () {
+				const size = state.social.twitter_card_type || cfg.cardType;
+				cardNode.className = 'vsa-seo-social-card' + (isX && size === 'summary' ? ' is-small' : '');
+				card.title.textContent = resolve(read('title'), '') || automatic[0];
+				card.text.textContent = cut(resolve(read('description'), '') || automatic[1], 140);
+				if (shown !== read('image')) {
+					shown = read('image');
+					showPicture(card.picture, shown ? [{ url: shown }] : listPictures(post));
+				}
+			};
+
+			const names = ['image', 'title', 'description'].map(function (key) { return state.network + '_' + key; });
+			const picture = el('input', { type: 'url', value: state.social[names[0]], onChange: function () { changeSocial(names[0], picture.value.trim()); } });
+			const chooser = el('button', {
+				type: 'button',
+				className: 'button',
+				onClick: function () {
+					const frame = window.wp.media({ title: 'Choose an Image', library: { type: 'image' }, button: { text: 'Use This Image' }, multiple: false });
+					frame.on('select', function () {
+						picture.value = frame.state().get('selection').first().toJSON().url;
+						changeSocial(names[0], picture.value);
+					});
+					frame.open();
+				}
+			}, 'Choose Image');
+
+			return [
+				switcher('vsa-seo-social-switch', 'network', [['og', 'Facebook, WhatsApp, LinkedIn'], ['twitter', 'X (Twitter)']]),
+				cardNode,
+				isX ? field('Size of the picture on X', select({ '': 'As in the settings', summary_large_image: 'Large', summary: 'Small' }, state.social.twitter_card_type, function (value) { changeSocial('twitter_card_type', value); })) : null,
+				isX ? el('label', { className: 'vsa-seo-checkbox-label' }, [
+					el('input', {
+						type: 'checkbox',
+						checked: isShared,
+						onChange: function (e) {
+							changeSocial('twitter_use_fb', e.target.checked);
+							draw();
+						}
+					}),
+					'Use the same picture and texts as on Facebook'
+				]) : null,
+				isShared ? null : [
+					field('Picture', picture, isX ? 'Leave it empty to use the picture for Facebook.' : 'Leave it empty to use the featured image or the first image in the text. A good size is 1200 x 630 pixels.'),
+					el('p', null, chooser),
+					field('Title', el('input', { type: 'text', value: state.social[names[1]], placeholder: automatic[0], onInput: function (e) { changeSocial(names[1], e.target.value); } })),
+					field('Text', el('textarea', { rows: 2, placeholder: automatic[1], onInput: function (e) { changeSocial(names[2], e.target.value); } }, state.social[names[2]]))
+				]
+			];
+		}
+
+		function draw() {
+			const isSearch = state.tab === 'search';
+			show([
+				switcher('vsa-seo-modal-tabs', 'tab', [['search', 'Google'], ['social', 'Social Media']]),
+				isSearch ? drawSearch() : drawSocial()
+			], [
+				el('span', { className: 'vsa-seo-help' }, 'Save or update the page to keep your changes.'),
+				el('span', { className: 'vsa-seo-modal-space' }),
+				el('button', { type: 'button', className: 'button button-primary', onClick: close }, 'Done')
+			]);
+			refresh();
+		}
+
+		draw();
+		box.querySelector('input').focus();
+	}
+
+	window.VsaSeoPreview = { open: open };
 })(window);

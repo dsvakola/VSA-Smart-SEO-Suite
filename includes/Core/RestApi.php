@@ -7,6 +7,7 @@
 
 namespace VSA\SmartSeoSuite\Core;
 
+use VSA\SmartSeoSuite\Admin\SiteCheck;
 use VSA\SmartSeoSuite\Database\LinkRepository;
 use VSA\SmartSeoSuite\Database\Log404Repository;
 use VSA\SmartSeoSuite\Database\RedirectRepository;
@@ -25,7 +26,7 @@ final class RestApi {
 	/**
 	 * REST namespace.
 	 */
-	public const NAMESPACE = 'vsa-seo/v1';
+	public const REST_NAMESPACE = 'vsa-seo/v1';
 
 	/**
 	 * Registers plugin REST routes.
@@ -34,7 +35,7 @@ final class RestApi {
 	 */
 	public static function register_routes() {
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/settings',
 			array(
 				array(
@@ -51,7 +52,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/roles',
 			array(
 				array(
@@ -68,7 +69,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/sitemap/flush',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -78,7 +79,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/indexnow/submit',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -88,7 +89,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/indexnow/regenerate',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -98,7 +99,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/redirects',
 			array(
 				array(
@@ -115,7 +116,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/redirects/(?P<id>\d+)',
 			array(
 				'methods'             => \WP_REST_Server::DELETABLE,
@@ -125,7 +126,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/redirects/csv',
 			array(
 				array(
@@ -142,7 +143,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/404-logs',
 			array(
 				array(
@@ -159,7 +160,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/links/suggestions',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -171,7 +172,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/wizard/complete',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -181,7 +182,24 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
+			'/site-check',
+			array(
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( __CLASS__, 'get_site_check' ),
+					'permission_callback' => array( __CLASS__, 'can_manage_options' ),
+				),
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( __CLASS__, 'save_site_check' ),
+					'permission_callback' => array( __CLASS__, 'can_manage_options' ),
+				),
+			)
+		);
+
+		register_rest_route(
+			self::REST_NAMESPACE,
 			'/import/detect',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -191,7 +209,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/import/batch',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -201,7 +219,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/ai/suggest',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -211,7 +229,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/ai/test',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -221,7 +239,7 @@ final class RestApi {
 		);
 
 		register_rest_route(
-			self::NAMESPACE,
+			self::REST_NAMESPACE,
 			'/stats/report',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -234,7 +252,7 @@ final class RestApi {
 	}
 
 	/**
-	 * Permission callback for BYOK Content AI endpoint.
+	 * Permission callback for Content AI.
 	 *
 	 * @return bool
 	 */
@@ -266,9 +284,9 @@ final class RestApi {
 	 * @return \WP_REST_Response
 	 */
 	public static function get_settings() {
-		$integrations = Settings::get_integrations();
-		$integrations['gemini_api_key']    = Settings::mask_secret( $integrations['gemini_api_key'] );
-		$integrations['openai_api_key']    = Settings::mask_secret( $integrations['openai_api_key'] );
+		$integrations                   = Settings::get_integrations();
+		$integrations['gemini_api_key'] = Settings::mask_secret( $integrations['gemini_api_key'] );
+		$integrations['openai_api_key'] = Settings::mask_secret( $integrations['openai_api_key'] );
 
 		return rest_ensure_response(
 			array(
@@ -304,9 +322,7 @@ final class RestApi {
 		switch ( $section ) {
 			case 'modules':
 				$saved = Settings::update_modules( $data );
-				// Make sure rewrite rules (sitemaps, IndexNow key file) are rebuilt on the next request.
-				delete_option( SitemapModule::OPTION_REWRITE_VER );
-				delete_option( InstantIndexingModule::OPTION_REWRITE_KEY );
+				Plugin::reset_rewrite_rules(); // For the addresses of the sitemaps and the IndexNow key.
 				break;
 			case 'general':
 				$saved = Settings::update_general( $data );
@@ -324,9 +340,9 @@ final class RestApi {
 				$saved = Settings::update_audit( $data );
 				break;
 			case 'integrations':
-				$saved = Settings::update_integrations( $data );
-				$saved['gemini_api_key']    = Settings::mask_secret( $saved['gemini_api_key'] );
-				$saved['openai_api_key']    = Settings::mask_secret( $saved['openai_api_key'] );
+				$saved                   = Settings::update_integrations( $data );
+				$saved['gemini_api_key'] = Settings::mask_secret( $saved['gemini_api_key'] );
+				$saved['openai_api_key'] = Settings::mask_secret( $saved['openai_api_key'] );
 				break;
 			default:
 				return new \WP_Error(
@@ -341,9 +357,29 @@ final class RestApi {
 				'success' => true,
 				'section' => $section,
 				'data'    => $saved,
-				'message' => __( 'Settings saved successfully.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'Your changes are saved.', 'vsa-smart-seo-suite' ),
 			)
 		);
+	}
+
+	/**
+	 * Looks for common mistakes in the setup of the site.
+	 *
+	 * @return \WP_REST_Response
+	 */
+	public static function get_site_check() {
+		return rest_ensure_response( array( 'items' => SiteCheck::get_items() ) );
+	}
+
+	/**
+	 * Ticks off a tip of the site check and returns the new list.
+	 *
+	 * @param \WP_REST_Request $request Incoming REST request.
+	 * @return \WP_REST_Response
+	 */
+	public static function save_site_check( \WP_REST_Request $request ) {
+		SiteCheck::set_done( sanitize_key( (string) $request->get_param( 'id' ) ), rest_sanitize_boolean( $request->get_param( 'done' ) ) );
+		return self::get_site_check();
 	}
 
 	/**
@@ -384,7 +420,7 @@ final class RestApi {
 				array(
 					'success' => true,
 					'roles'   => Capabilities::get_role_matrix(),
-					'message' => __( 'Role capabilities reset to defaults.', 'vsa-smart-seo-suite' ),
+					'message' => __( 'All roles have the rights back that they had after the installation.', 'vsa-smart-seo-suite' ),
 				)
 			);
 		}
@@ -404,7 +440,7 @@ final class RestApi {
 			array(
 				'success' => true,
 				'roles'   => $updated,
-				'message' => __( 'Role capabilities updated successfully.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'The rights are saved.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -416,11 +452,11 @@ final class RestApi {
 	 */
 	public static function flush_sitemap() {
 		SitemapModule::clear_cache();
-		flush_rewrite_rules( false );
+		Plugin::reset_rewrite_rules();
 		return rest_ensure_response(
 			array(
 				'success' => true,
-				'message' => __( 'Sitemap cache cleared and rewrite rules flushed.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'The sitemaps have been rebuilt.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -464,8 +500,8 @@ final class RestApi {
 			array(
 				'success'     => true,
 				'key'         => $key,
-				'keyLocation' => home_url( '/' . $key . '.txt' ),
-				'message'     => __( 'IndexNow key regenerated.', 'vsa-smart-seo-suite' ),
+				'keyLocation' => InstantIndexingModule::get_key_location( $key ),
+				'message'     => __( 'A new key has been made.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -481,7 +517,7 @@ final class RestApi {
 			RedirectRepository::get_list(
 				array(
 					'page'     => absint( $request->get_param( 'page' ) ),
-					'per_page' => absint( $request->get_param( 'per_page' ) ) ?: 25,
+					'per_page' => ( absint( $request->get_param( 'per_page' ) ) > 0 ? absint( $request->get_param( 'per_page' ) ) : 25 ),
 					'search'   => (string) $request->get_param( 'search' ),
 				)
 			)
@@ -496,13 +532,13 @@ final class RestApi {
 	 */
 	public static function save_redirect( \WP_REST_Request $request ) {
 		$id   = absint( $request->get_param( 'id' ) );
-		$data = array(
-			'source_url'      => (string) $request->get_param( 'source_url' ),
-			'match_type'      => (string) $request->get_param( 'match_type' ),
-			'destination_url' => (string) $request->get_param( 'destination_url' ),
-			'status_code'     => absint( $request->get_param( 'status_code' ) ),
-			'status'          => (string) $request->get_param( 'status' ),
-		);
+		$data = array();
+		// Only the fields that were sent, so that a rule can be switched on or off by its status alone.
+		foreach ( array( 'source_url', 'match_type', 'destination_url', 'status_code', 'status' ) as $field ) {
+			if ( null !== $request->get_param( $field ) ) {
+				$data[ $field ] = (string) $request->get_param( $field );
+			}
+		}
 
 		if ( $id > 0 ) {
 			$res = RedirectRepository::update( $id, $data );
@@ -513,7 +549,7 @@ final class RestApi {
 				array(
 					'success' => true,
 					'id'      => $id,
-					'message' => __( 'Redirect updated.', 'vsa-smart-seo-suite' ),
+					'message' => __( 'The redirect is saved.', 'vsa-smart-seo-suite' ),
 				)
 			);
 		}
@@ -532,7 +568,7 @@ final class RestApi {
 			array(
 				'success' => true,
 				'id'      => $new_id,
-				'message' => __( 'Redirect created successfully.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'The redirect is saved and works from now on.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -549,7 +585,7 @@ final class RestApi {
 		return rest_ensure_response(
 			array(
 				'success' => true,
-				'message' => __( 'Redirect deleted.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'The redirect has been deleted.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -580,11 +616,13 @@ final class RestApi {
 			array(
 				'success'  => true,
 				'imported' => $result['imported'],
+				'updated'  => $result['updated'],
 				'skipped'  => $result['skipped'],
 				'message'  => sprintf(
-					/* translators: 1: Imported count, 2: Skipped count. */
-					__( 'Imported %1$d redirect(s) (%2$d skipped).', 'vsa-smart-seo-suite' ),
+					/* translators: 1: Imported count, 2: Updated count, 3: Skipped count. */
+					__( 'New redirects: %1$d. Changed: %2$d. Left out, because they were there already or are not valid: %3$d.', 'vsa-smart-seo-suite' ),
 					$result['imported'],
+					$result['updated'],
 					$result['skipped']
 				),
 			)
@@ -602,7 +640,7 @@ final class RestApi {
 			Log404Repository::get_list(
 				array(
 					'page'     => absint( $request->get_param( 'page' ) ),
-					'per_page' => absint( $request->get_param( 'per_page' ) ) ?: 25,
+					'per_page' => ( absint( $request->get_param( 'per_page' ) ) > 0 ? absint( $request->get_param( 'per_page' ) ) : 25 ),
 					'search'   => (string) $request->get_param( 'search' ),
 					'orderby'  => (string) $request->get_param( 'orderby' ),
 				)
@@ -614,16 +652,20 @@ final class RestApi {
 	 * Deletes one 404 entry or clears all 404 logs.
 	 *
 	 * @param \WP_REST_Request $request Incoming request.
-	 * @return \WP_REST_Response
+	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function delete_404_logs( \WP_REST_Request $request ) {
-		$id = absint( $request->get_param( 'id' ) );
-		if ( $id > 0 ) {
+		if ( null !== $request->get_param( 'id' ) ) {
+			$id = absint( $request->get_param( 'id' ) );
+			if ( ! $id ) {
+				// Without this check a wrong ID would clear the whole log.
+				return new \WP_Error( 'vsa_seo_invalid_id', __( 'Invalid 404 log entry.', 'vsa-smart-seo-suite' ), array( 'status' => 400 ) );
+			}
 			Log404Repository::delete( $id );
 			return rest_ensure_response(
 				array(
 					'success' => true,
-					'message' => __( '404 log entry deleted.', 'vsa-smart-seo-suite' ),
+					'message' => __( 'The entry has been deleted.', 'vsa-smart-seo-suite' ),
 				)
 			);
 		}
@@ -631,7 +673,7 @@ final class RestApi {
 		return rest_ensure_response(
 			array(
 				'success' => true,
-				'message' => __( 'All 404 logs cleared.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'The list is empty now.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -644,10 +686,11 @@ final class RestApi {
 	 */
 	public static function get_link_suggestions( \WP_REST_Request $request ) {
 		$post_id = absint( $request->get_param( 'post_id' ) );
+		$title   = sanitize_text_field( (string) $request->get_param( 'title' ) );
 		$keyword = sanitize_text_field( (string) $request->get_param( 'keyword' ) );
 		return rest_ensure_response(
 			array(
-				'items' => LinkRepository::get_suggestions( $post_id, $keyword, 6 ),
+				'items' => LinkRepository::get_suggestions( $post_id, $title, $keyword, 6 ),
 			)
 		);
 	}
@@ -662,7 +705,7 @@ final class RestApi {
 		return rest_ensure_response(
 			array(
 				'success' => true,
-				'message' => __( 'Setup Wizard completed! VSA Smart SEO Suite is ready.', 'vsa-smart-seo-suite' ),
+				'message' => __( 'The setup is complete.', 'vsa-smart-seo-suite' ),
 			)
 		);
 	}
@@ -686,13 +729,13 @@ final class RestApi {
 		$source     = sanitize_key( (string) $request->get_param( 'source' ) );
 		$step       = sanitize_key( (string) $request->get_param( 'step' ) );
 		$offset     = absint( $request->get_param( 'offset' ) );
-		$batch_size = absint( $request->get_param( 'batch_size' ) ) ?: 50;
+		$batch_size = ( absint( $request->get_param( 'batch_size' ) ) > 0 ? absint( $request->get_param( 'batch_size' ) ) : 50 );
 
 		return rest_ensure_response( ImporterModule::run_batch( $source, $step, $offset, $batch_size ) );
 	}
 
 	/**
-	 * Generates Content AI suggestions via server-side BYOK proxy.
+	 * Gets suggestions of Content AI.
 	 *
 	 * @param \WP_REST_Request $request Incoming request.
 	 * @return \WP_REST_Response|\WP_Error
@@ -726,7 +769,7 @@ final class RestApi {
 	}
 
 	/**
-	 * Verifies configured BYOK AI provider credentials with a lightweight prompt.
+	 * Tests the saved key with a short sample text.
 	 *
 	 * @return \WP_REST_Response|\WP_Error
 	 */
@@ -741,13 +784,12 @@ final class RestApi {
 				'provider' => $res['provider'],
 				'message'  => sprintf(
 					/* translators: %s: AI provider name. */
-					__( 'Connection verified with %s API!', 'vsa-smart-seo-suite' ),
-					strtoupper( (string) $res['provider'] )
+					__( 'The key works: %s has answered.', 'vsa-smart-seo-suite' ),
+					'openai' === $res['provider'] ? 'OpenAI' : 'Google Gemini'
 				),
 			)
 		);
 	}
-
 
 	/**
 	 * Who may read the statistics.

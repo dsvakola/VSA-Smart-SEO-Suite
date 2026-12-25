@@ -21,6 +21,7 @@ use VSA\SmartSeoSuite\Modules\RelatedPosts\RelatedPostsModule;
 use VSA\SmartSeoSuite\Modules\Schema\SchemaModule;
 use VSA\SmartSeoSuite\Modules\AutoAudit\AutoAuditModule;
 use VSA\SmartSeoSuite\Modules\Statistics\StatisticsModule;
+use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\SeoAnalyzerModule;
 use VSA\SmartSeoSuite\Modules\Sitemap\SitemapModule;
 use VSA\SmartSeoSuite\Modules\TitlesMeta\TitlesMetaModule;
@@ -64,33 +65,60 @@ final class Plugin {
 	private function __construct() {}
 
 	/**
-	 * Runs on plugin activation.
+	 * Runs on plugin activation. The other sites of a network are set up by boot(), when they are first visited.
 	 *
 	 * @return void
 	 */
 	public static function activate() {
 		Installer::install();
-		Capabilities::register_defaults();
+		Capabilities::maybe_register_defaults();
 		Cron::schedule();
+		self::reset_rewrite_rules();
 
-		if ( false === get_option( Settings::OPTION_MODULES ) ) {
-			update_option( Settings::OPTION_MODULES, Settings::get_default_modules() );
+		if ( ! get_option( 'vsa_seo_version' ) ) {
+			add_option( AdminMenu::OPTION_WELCOME, '1', '', false );
 		}
-		if ( false === get_option( Settings::OPTION_GENERAL ) ) {
-			update_option( Settings::OPTION_GENERAL, Settings::get_default_general() );
-		}
-		if ( false === get_option( Settings::OPTION_TITLES ) ) {
-			update_option( Settings::OPTION_TITLES, Settings::get_default_titles() );
-		}
+
+		// add_option() keeps settings that already exist.
+		add_option( Settings::OPTION_MODULES, Settings::get_default_modules() );
+		add_option( Settings::OPTION_GENERAL, Settings::get_default_general() );
+		add_option( Settings::OPTION_TITLES, Settings::get_default_titles() );
 	}
 
 	/**
 	 * Runs on plugin deactivation.
 	 *
+	 * @param bool $network_wide Whether the plugin is switched off for every site of a network.
 	 * @return void
 	 */
-	public static function deactivate() {
-		Cron::unschedule();
+	public static function deactivate( $network_wide = false ) {
+		if ( ! $network_wide || ! is_multisite() ) {
+			Cron::unschedule();
+			self::reset_rewrite_rules();
+			return;
+		}
+		$site_ids = get_sites(
+			array(
+				'fields' => 'ids',
+				'number' => 0,
+			)
+		);
+		foreach ( $site_ids as $site_id ) {
+			switch_to_blog( $site_id );
+			self::deactivate();
+			restore_current_blog();
+		}
+	}
+
+	/**
+	 * Makes WordPress rebuild its rewrite rules on the next request, with or without those of this plugin.
+	 *
+	 * @return void
+	 */
+	public static function reset_rewrite_rules() {
+		delete_option( SitemapModule::OPTION_REWRITE_VER );
+		delete_option( InstantIndexingModule::OPTION_REWRITE_KEY );
+		delete_option( 'rewrite_rules' );
 	}
 
 	/**
@@ -120,6 +148,23 @@ final class Plugin {
 			self::remove_search_console_data();
 		}
 
+		if ( '' !== $stored && version_compare( $stored, '1.7.0', '<' ) ) {
+			update_option( 'vsa_seo_wizard_completed', true ); // A site that is already set up needs no welcome.
+			self::remove_empty_post_fields();
+			if ( trim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' ) ) {
+				delete_option( LinkCounterModule::OPTION_REINDEXED ); // Links such as /about/ were stored with a wrong address.
+			}
+		}
+
+		if ( version_compare( $stored, '1.7.0', '<' ) ) {
+			// These settings are read on every page, so WordPress shall load them together with its own.
+			foreach ( array( 'vsa_seo_related', 'vsa_seo_stats_settings' ) as $option ) {
+				$value = get_option( $option, array() );
+				delete_option( $option );
+				add_option( $option, $value );
+			}
+		}
+
 		// Remove 404 log entries that are never real broken links (browser/crawler probes).
 		global $wpdb;
 		foreach ( array( '/.well-known/', '/wp-login', '/xmlrpc.php', '/favicon', '/apple-touch-icon', '/.env', '/.git' ) as $probe ) {
@@ -127,13 +172,43 @@ final class Plugin {
 			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE url LIKE %s', $wpdb->prefix . 'vsa_seo_404_logs', $wpdb->esc_like( $probe ) . '%' ) );
 		}
 
-		// Rebuild rewrite rules and re-index internal links once after an update.
-		delete_option( SitemapModule::OPTION_REWRITE_VER );
-		delete_option( InstantIndexingModule::OPTION_REWRITE_KEY );
-		delete_option( 'vsa_seo_links_reindexed' );
+		self::reset_rewrite_rules();
 		Settings::get_integrations(); // Triggers the one-time credential storage migration.
 
 		update_option( 'vsa_seo_version', VSA_SEO_VERSION );
+	}
+
+	/**
+	 * Deletes the empty fields that earlier versions stored with every post, so that a post follows the settings
+	 * of its post type again.
+	 *
+	 * @return void
+	 */
+	private static function remove_empty_post_fields() {
+		global $wpdb;
+
+		$empty  = array(
+			'',
+			'0', // No score yet.
+			'{"primary":"","secondary":[]}',
+			'{"og_title":"","og_description":"","og_image":"","twitter_title":"","twitter_description":"","twitter_image":"","twitter_card_type":"summary_large_image","twitter_use_fb":true}',
+			'{"max_snippet_enabled":true,"max_snippet_val":-1,"max_video_preview_enabled":true,"max_video_preview_val":-1,"max_image_preview_enabled":true,"max_image_preview_val":"large"}',
+			'{"enabled":false,"destination_url":"","status_code":301}',
+		);
+		$titles = get_option( Settings::OPTION_TITLES ); // Not get_titles(): it is too early for translated defaults.
+		if ( empty( $titles['post_noindex'] ) && empty( $titles['page_noindex'] ) ) {
+			// With "No index" for a whole post type, this value may be a deliberate exception.
+			$empty[] = '{"index":true,"noindex":false,"nofollow":false,"noarchive":false,"noimageindex":false,"nosnippet":false}';
+		}
+		$keys   = PostMeta::get_keys();
+		$in_key = implode( ', ', array_fill( 0, count( $keys ), '%s' ) );
+		$in_val = implode( ', ', array_fill( 0, count( $empty ), '%s' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Both lists hold placeholders only, one for each entry of the array.
+		if ( $wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE meta_key IN ($in_key) AND meta_value IN ($in_val)", array_merge( array( $wpdb->postmeta ), $keys, $empty ) ) ) ) {
+			wp_cache_flush();
+		}
+		delete_transient( 'vsa_seo_active_pattern_redirects' );
+		delete_transient( 'vsa_seo_active_exact_redirects' );
 	}
 
 	/**
@@ -169,7 +244,7 @@ final class Plugin {
 	 * @return void
 	 */
 	private static function repair_stripped_variables() {
-		$fix = static function ( $value ) {
+		$fix    = static function ( $value ) {
 			if ( ! is_string( $value ) ) {
 				return $value;
 			}
@@ -186,7 +261,7 @@ final class Plugin {
 		foreach ( (array) $rows as $row ) {
 			$new = $fix( $row->meta_value );
 			if ( $new !== $row->meta_value ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- One-time update by primary key.
 				$wpdb->update( $wpdb->postmeta, array( 'meta_value' => $new ), array( 'meta_id' => $row->meta_id ) );
 			}
 		}
@@ -198,14 +273,10 @@ final class Plugin {
 	 * @return void
 	 */
 	public function boot() {
-		Installer::maybe_install();
+		Installer::init();
 		self::maybe_upgrade();
 		Cron::init();
-
-		$admin_role = get_role( 'administrator' );
-		if ( $admin_role && ! $admin_role->has_cap( 'vsa_seo_manage_options' ) ) {
-			Capabilities::register_defaults();
-		}
+		Capabilities::maybe_register_defaults();
 
 		if ( is_admin() ) {
 			AdminMenu::init();
@@ -213,6 +284,8 @@ final class Plugin {
 		}
 
 		add_action( 'rest_api_init', array( RestApi::class, 'register_routes' ) );
+
+		Verification::init();
 
 		$this->register_module( new TitlesMetaModule() );
 		$this->register_module( new SeoAnalyzerModule() );

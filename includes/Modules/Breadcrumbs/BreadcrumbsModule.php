@@ -9,6 +9,7 @@ namespace VSA\SmartSeoSuite\Modules\Breadcrumbs;
 
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Core\Settings;
+use VSA\SmartSeoSuite\Core\Variables;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
 
 defined( 'ABSPATH' ) || exit;
@@ -25,42 +26,6 @@ final class BreadcrumbsModule implements ModuleInterface {
 	 */
 	public function get_id() {
 		return 'breadcrumbs';
-	}
-
-	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( 'Breadcrumbs & Shortcode', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Accessible [vsa_seo_breadcrumbs] shortcode, template function, Gutenberg block, and synced BreadcrumbList schema.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'technical';
-	}
-
-	/**
-	 * Enabled by default.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return true;
 	}
 
 	/**
@@ -83,10 +48,6 @@ final class BreadcrumbsModule implements ModuleInterface {
 	 * @return void
 	 */
 	public static function register_block() {
-		if ( ! function_exists( 'register_block_type' ) ) {
-			return;
-		}
-
 		wp_register_script(
 			'vsa-seo-breadcrumbs-block',
 			VSA_SEO_URL . 'assets/js/breadcrumbs-block.js',
@@ -98,7 +59,7 @@ final class BreadcrumbsModule implements ModuleInterface {
 		register_block_type(
 			'vsa-smart-seo-suite/breadcrumbs',
 			array(
-				'api_version'     => 2,
+				'api_version'     => 3,
 				'editor_script'   => 'vsa-seo-breadcrumbs-block',
 				'render_callback' => array( __CLASS__, 'render_shortcode' ),
 			)
@@ -130,14 +91,16 @@ final class BreadcrumbsModule implements ModuleInterface {
 		if ( is_home() ) {
 			$blog_page_id = (int) get_option( 'page_for_posts' );
 			$trail[]      = array(
-				'label' => $blog_page_id ? get_the_title( $blog_page_id ) : __( 'Blog', 'vsa-smart-seo-suite' ),
+				'label' => $blog_page_id ? self::get_label( $blog_page_id ) : __( 'Blog', 'vsa-smart-seo-suite' ),
 				'url'   => '',
 			);
 			return $trail;
 		}
 
-		if ( is_singular() ) {
-			$post = get_queried_object();
+		// The preview in the block editor is a REST request for one post.
+		$in_editor = defined( 'REST_REQUEST' ) && REST_REQUEST && get_post();
+		if ( $in_editor || is_singular() ) {
+			$post = $in_editor ? get_post() : get_queried_object();
 			if ( $post instanceof \WP_Post ) {
 				if ( 'post' === $post->post_type ) {
 					$cats = get_the_category( $post->ID );
@@ -177,7 +140,7 @@ final class BreadcrumbsModule implements ModuleInterface {
 					$ancestors = array_reverse( get_post_ancestors( $post->ID ) );
 					foreach ( $ancestors as $anc_id ) {
 						$trail[] = array(
-							'label' => get_the_title( $anc_id ),
+							'label' => self::get_label( $anc_id ),
 							'url'   => (string) get_permalink( $anc_id ),
 						);
 					}
@@ -226,9 +189,8 @@ final class BreadcrumbsModule implements ModuleInterface {
 					}
 				}
 
-				$custom_label = (string) get_post_meta( $post->ID, PostMeta::KEY_BREADCRUMB, true );
-				$trail[]      = array(
-					'label' => '' !== trim( $custom_label ) ? $custom_label : get_the_title( $post ),
+				$trail[] = array(
+					'label' => self::get_label( $post ),
 					'url'   => (string) get_permalink( $post ),
 				);
 			}
@@ -288,6 +250,14 @@ final class BreadcrumbsModule implements ModuleInterface {
 			return $trail;
 		}
 
+		if ( is_date() ) {
+			$trail[] = array(
+				'label' => wp_strip_all_tags( get_the_archive_title() ),
+				'url'   => '',
+			);
+			return $trail;
+		}
+
 		if ( is_404() ) {
 			$trail[] = array(
 				'label' => __( '404 Not Found', 'vsa-smart-seo-suite' ),
@@ -296,6 +266,26 @@ final class BreadcrumbsModule implements ModuleInterface {
 		}
 
 		return $trail;
+	}
+
+	/**
+	 * Returns the breadcrumb label of a post: its own label if one was typed, or else its title.
+	 *
+	 * @param int|\WP_Post $post Post object or ID.
+	 * @return string
+	 */
+	private static function get_label( $post ) {
+		$post = get_post( $post );
+		if ( ! $post instanceof \WP_Post ) {
+			return '';
+		}
+		$custom = trim( (string) get_post_meta( $post->ID, PostMeta::KEY_BREADCRUMB, true ) );
+		$label  = '' !== $custom ? $custom : Variables::plain_title( $post );
+		return '' !== $label ? $label : sprintf(
+			/* translators: %d: post ID. */
+			__( 'Untitled (%d)', 'vsa-smart-seo-suite' ),
+			$post->ID
+		);
 	}
 
 	/**

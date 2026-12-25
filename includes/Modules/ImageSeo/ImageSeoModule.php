@@ -19,48 +19,19 @@ defined( 'ABSPATH' ) || exit;
 final class ImageSeoModule implements ModuleInterface {
 
 	/**
+	 * Post whose thumbnail is being built.
+	 *
+	 * @var \WP_Post|null
+	 */
+	private $thumbnail_post = null;
+
+	/**
 	 * Returns module ID.
 	 *
 	 * @return string
 	 */
 	public function get_id() {
 		return 'image_seo';
-	}
-
-	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( 'Image SEO', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Non-destructive dynamic fallback templates for missing image alt and title attributes.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'on_page';
-	}
-
-	/**
-	 * Enabled by default.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return true;
 	}
 
 	/**
@@ -72,6 +43,8 @@ final class ImageSeoModule implements ModuleInterface {
 		if ( is_admin() ) {
 			return;
 		}
+		add_action( 'begin_fetch_post_thumbnail_html', array( $this, 'start_thumbnail' ) );
+		add_action( 'end_fetch_post_thumbnail_html', array( $this, 'end_thumbnail' ) );
 		add_filter( 'wp_get_attachment_image_attributes', array( $this, 'filter_attachment_attributes' ), 20, 2 );
 		add_filter( 'the_content', array( $this, 'filter_content_images' ), 20 );
 	}
@@ -89,11 +62,9 @@ final class ImageSeoModule implements ModuleInterface {
 			return $attr;
 		}
 
-		$post     = is_singular() ? get_queried_object() : null;
-		$filename = $attachment instanceof \WP_Post ? $this->clean_filename( get_attached_file( $attachment->ID ) ) : '';
-		$ctx      = array(
-			'post'     => $post instanceof \WP_Post ? $post : null,
-			'filename' => $filename,
+		$ctx = array(
+			'post'     => $this->described_post(),
+			'filename' => $attachment instanceof \WP_Post ? Variables::file_label( (string) get_attached_file( $attachment->ID ) ) : '',
 		);
 
 		if ( ! empty( $general['image_auto_alt'] ) && empty( $attr['alt'] ) ) {
@@ -129,15 +100,13 @@ final class ImageSeoModule implements ModuleInterface {
 			return $content;
 		}
 
-		$post = is_singular() ? get_queried_object() : get_post();
+		$post = get_post();
 		$tags = new \WP_HTML_Tag_Processor( $content );
 
 		while ( $tags->next_tag( 'img' ) ) {
-			$src      = (string) $tags->get_attribute( 'src' );
-			$filename = $this->clean_filename( $src );
-			$ctx      = array(
+			$ctx = array(
 				'post'     => $post instanceof \WP_Post ? $post : null,
-				'filename' => $filename,
+				'filename' => Variables::file_label( (string) $tags->get_attribute( 'src' ) ),
 			);
 
 			if ( ! empty( $general['image_auto_alt'] ) ) {
@@ -167,11 +136,42 @@ final class ImageSeoModule implements ModuleInterface {
 	}
 
 	/**
-	 * Extracts a readable label from an image path or URL.
+	 * Returns the post that an image outside the text belongs to: its thumbnail, a gallery in the loop, or the page.
 	 *
-	 * @param string|false $path File path or URL.
-	 * @return string
+	 * @return \WP_Post|null
 	 */
+	private function described_post() {
+		if ( $this->thumbnail_post instanceof \WP_Post ) {
+			return $this->thumbnail_post;
+		}
+		$post = null;
+		if ( in_the_loop() ) {
+			$post = get_post();
+		} elseif ( is_singular() ) {
+			$post = get_queried_object();
+		}
+		return $post instanceof \WP_Post ? $post : null;
+	}
+
+	/**
+	 * Remembers whose thumbnail is being built. It describes that post, also in a list on another page.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return void
+	 */
+	public function start_thumbnail( $post_id ) {
+		$this->thumbnail_post = get_post( $post_id );
+	}
+
+	/**
+	 * Forgets the post of the thumbnail.
+	 *
+	 * @return void
+	 */
+	public function end_thumbnail() {
+		$this->thumbnail_post = null;
+	}
+
 	/**
 	 * Trims dangling separators left behind when a template variable is empty.
 	 *
@@ -182,14 +182,5 @@ final class ImageSeoModule implements ModuleInterface {
 		$text = trim( (string) $text );
 		$out  = preg_replace( '/^[\s\-\x{2013}\x{2014}|\x{00B7}\x{2022}\x{203A}\x{00BB}:,]+|[\s\-\x{2013}\x{2014}|\x{00B7}\x{2022}\x{203A}\x{00BB}:,]+$/u', '', $text );
 		return null === $out ? $text : trim( $out );
-	}
-
-	private function clean_filename( $path ) {
-		if ( ! $path ) {
-			return '';
-		}
-		$parsed_path = wp_parse_url( (string) $path, PHP_URL_PATH );
-		$base        = pathinfo( $parsed_path ? $parsed_path : (string) $path, PATHINFO_FILENAME );
-		return trim( str_replace( array( '-', '_' ), ' ', $base ) );
 	}
 }

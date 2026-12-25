@@ -1,6 +1,6 @@
 # Privacy Policy: VSA Smart SEO Suite
 
-_Last updated: 19 December 2026_
+_Last updated: 25 December 2026_
 
 VSA Smart SEO Suite is a WordPress plugin developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar for Vidyasagar Academy.
 
@@ -10,17 +10,17 @@ The plugin does not track your visitors, does not phone home, and does not send 
 
 ## Data stored on your website
 
-- Plugin settings, SEO titles, descriptions, keywords, redirects and link data, stored in your WordPress database.
-- A log of 404 URLs (path only, no personal data) to help you fix broken links.
-- API keys and OAuth tokens that you enter yourself, stored in a separate, non-autoloaded option.
+- Plugin settings, SEO titles, descriptions, keywords, redirects and link data.
+- A log of missing pages (404 errors) to help you fix broken links: the path, how often and when it was requested, and the referring page and browser name (user agent) of the last request. It holds no IP addresses and no names. Entries are deleted automatically after 30 days, or the number of days you choose. You can switch the 404 Monitor off.
+- API keys that you enter yourself, stored in a separate option that WordPress does not load on every page. They are never shown on public pages.
 
-All of it is removed when you delete the plugin from the Plugins screen.
+This data stays in your database when you delete the plugin, so that you can install it again. To remove everything with the plugin, tick "Remove All Data" under General Settings before you delete it.
 
 ## Visitors
 
-The plugin sets no cookies and collects no personal data about site visitors.
+The plugin sets no cookies.
 
-If you switch on **Website Statistics**, a small script on each page reports the page address, the referring website and whether the page was a 404 to your own server. The plugin stores only daily totals (for example "120 views of /about/ on 1 June"). To count unique visitors it keeps a one-way hash of the IP address and browser made with a secret that changes every day; these hashes are deleted after two days and cannot be turned back into an IP address. Nothing is sent to any other company. Bots are ignored, and you can choose to ignore logged-in users and browsers that send "Do Not Track".
+If you switch on **Website Statistics**, a small script on each page reports the page address, the referring website and whether the page was a 404 to your own server. The plugin stores only daily totals (for example "120 views of /about/ on 1 June"). To count unique visitors it keeps a one-way hash of the IP address and browser, made with a secret that changes every day. These hashes are deleted after two days and cannot be turned back into an IP address. Nothing is sent to any other company. Bots are ignored, and you can choose to ignore logged-in users and browsers that send "Do Not Track".
 
 ## Optional external services (opt-in)
 
@@ -28,12 +28,17 @@ Nothing is sent to an external service unless you enable and configure the featu
 
 | Service | When it is used | What is sent |
 | --- | --- | --- |
-| IndexNow (`api.indexnow.org`) | Instant Indexing is on and a post is published or updated | The post URL and your IndexNow key |
-| Google Gemini API | You add your own key and click an AI button | The post title, a content snippet and the focus keyword you chose |
-| OpenAI API | You select OpenAI, add your own key and click an AI button | The same as above |
+| IndexNow (`api.indexnow.org`) | Instant Indexing is on, and you press "Send to IndexNow", or have ticked "Automatic" and a post or page is published or changed | The domain of your site, the page addresses, your IndexNow key and the address of the key file |
+| Google Gemini API (`generativelanguage.googleapis.com`) | Content AI is on, you have saved your own key, and you press one of its buttons in the editor or "Test the Saved Key" | Your key, the post title, the focus keyword and the first 800 characters of the post |
+| OpenAI API (`api.openai.com`) | The same, with OpenAI chosen as the provider | The same as above |
 
-Each provider handles that data under its own privacy policy:
-[IndexNow](https://www.indexnow.org/terms), [Google](https://policies.google.com/privacy), [Gemini API](https://ai.google.dev/gemini-api/terms), [OpenAI](https://openai.com/policies/terms-of-use).
+Google and OpenAI are asked not to store these requests. Each provider handles the data under its own terms:
+
+- IndexNow: [terms, including privacy](https://www.indexnow.org/terms)
+- Google Gemini API: [terms](https://ai.google.dev/gemini-api/terms), [privacy policy](https://policies.google.com/privacy)
+- OpenAI API: [terms](https://openai.com/policies/services-agreement/), [privacy policy](https://openai.com/policies/privacy-policy/)
+
+With a free Gemini key, Google may use what is sent to improve its products. Do not use it for confidential texts.
 
 ## Your responsibility as a site owner
 

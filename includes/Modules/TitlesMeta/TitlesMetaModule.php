@@ -8,8 +8,11 @@
 namespace VSA\SmartSeoSuite\Modules\TitlesMeta;
 
 use VSA\SmartSeoSuite\Core\ModuleInterface;
+use VSA\SmartSeoSuite\Core\PostImages;
 use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Core\Variables;
+use VSA\SmartSeoSuite\Database\RedirectRepository;
+use VSA\SmartSeoSuite\Modules\Redirections\RedirectionsModule;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
 
 defined( 'ABSPATH' ) || exit;
@@ -29,42 +32,6 @@ final class TitlesMetaModule implements ModuleInterface {
 	}
 
 	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( 'Titles, Meta & Social Cards', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Global title/meta templates, canonical URLs, robots directives, Open Graph, and Twitter/X Cards.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'on_page';
-	}
-
-	/**
-	 * Enabled by default.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return true;
-	}
-
-	/**
 	 * Boots frontend head and robots hooks.
 	 *
 	 * @return void
@@ -75,6 +42,16 @@ final class TitlesMetaModule implements ModuleInterface {
 		add_action( 'template_redirect', array( $this, 'maybe_handle_post_redirect' ), 1 );
 		add_action( 'wp', array( $this, 'manage_core_canonical' ) );
 		add_action( 'wp_head', array( $this, 'render_head_tags' ), 1 );
+
+		// Jetpack adds social tags of its own, except beside the SEO plugins it knows.
+		$saved = get_option( Settings::OPTION_TITLES ); // Not get_titles(): it is too early for translated defaults.
+		$saved = is_array( $saved ) ? $saved : array();
+		if ( $saved['og_enabled'] ?? true ) {
+			add_filter( 'jetpack_enable_open_graph', '__return_false', 99 );
+		}
+		if ( $saved['twitter_enabled'] ?? true ) {
+			add_filter( 'jetpack_disable_twitter_cards', '__return_true', 99 );
+		}
 	}
 
 	/**
@@ -83,28 +60,55 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return void
 	 */
 	public function maybe_handle_post_redirect() {
-		if ( is_admin() || ! is_singular() ) {
+		// The author must still be able to preview the post.
+		if ( is_admin() || is_preview() || is_customize_preview() ) {
 			return;
 		}
-		$post_id = get_queried_object_id();
-		if ( ! $post_id ) {
+		$post = self::get_seo_post();
+		if ( ! $post ) {
 			return;
 		}
-		$meta = PostMeta::get_all( $post_id );
-		if ( empty( $meta['redirect']['enabled'] ) || empty( $meta['redirect']['destination_url'] ) ) {
+		$redirect = PostMeta::decode_input( get_post_meta( $post->ID, PostMeta::KEY_REDIRECT, true ) );
+		if ( ! is_array( $redirect ) || empty( $redirect['enabled'] ) || empty( $redirect['destination_url'] ) ) {
 			return;
 		}
 
-		$dest = esc_url_raw( $meta['redirect']['destination_url'] );
-		$code = absint( $meta['redirect']['status_code'] );
+		$request = RedirectionsModule::get_relative_request_path();
+		$dest    = RedirectRepository::absolute_destination( esc_url_raw( (string) $redirect['destination_url'] ), $request );
+		$code    = isset( $redirect['status_code'] ) ? absint( $redirect['status_code'] ) : 301;
 		if ( ! in_array( $code, array( 301, 302, 307 ), true ) ) {
 			$code = 301;
 		}
-		if ( '' !== $dest ) {
-			// phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- Admin-configured SEO redirect may target external URLs.
-			wp_redirect( $dest, $code );
-			exit;
+		// A post that redirects to itself would never open.
+		if ( '' === $dest || RedirectRepository::is_same_page( $dest, $request ) ) {
+			return;
 		}
+		// phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- Admin-configured SEO redirect may target external URLs.
+		wp_redirect( $dest, $code );
+		exit;
+	}
+
+	/**
+	 * Returns the post or page whose SEO settings apply to the current request: the post itself, the page
+	 * chosen to list the blog posts, or the WooCommerce shop page. The last two are archives for WordPress.
+	 *
+	 * @return \WP_Post|null
+	 */
+	public static function get_seo_post() {
+		if ( is_singular() ) {
+			$post = get_queried_object();
+			return $post instanceof \WP_Post ? $post : null;
+		}
+		$page_id = 0;
+		if ( is_search() ) {
+			return null;
+		} elseif ( is_home() && ! is_front_page() ) {
+			$page_id = (int) get_option( 'page_for_posts' );
+		} elseif ( function_exists( 'is_shop' ) && function_exists( 'wc_get_page_id' ) && is_shop() ) {
+			$page_id = (int) wc_get_page_id( 'shop' );
+		}
+		$page = $page_id > 0 ? get_post( $page_id ) : null;
+		return $page instanceof \WP_Post ? $page : null;
 	}
 
 	/**
@@ -126,7 +130,8 @@ final class TitlesMetaModule implements ModuleInterface {
 	 */
 	public function filter_document_title( $title ) {
 		$resolved = $this->resolve_title();
-		return '' !== $resolved ? $resolved : $title;
+		// WordPress prints this value as it is, and it can hold what a visitor typed in the search box.
+		return '' !== $resolved ? esc_html( $resolved ) : $title;
 	}
 
 	/**
@@ -143,51 +148,45 @@ final class TitlesMetaModule implements ModuleInterface {
 
 		$titles_cfg = Settings::get_titles();
 
-		if ( is_singular() ) {
-			$post = get_queried_object();
-			if ( $post instanceof \WP_Post ) {
-				$meta     = PostMeta::get_all( $post->ID );
-				$post_rob = $meta['robots'];
-				// A per-post robots choice exists only once it has been stored (see Metabox::save_metabox).
-				$has_post_choice = '' !== (string) get_post_meta( $post->ID, PostMeta::KEY_ROBOTS, true );
-				$adv_rob  = $meta['advanced_robots'];
+		$post = self::get_seo_post();
+		if ( $post ) {
+			$meta     = PostMeta::get_all( $post->ID );
+			$post_rob = $meta['robots'];
+			$adv_rob  = $meta['advanced_robots'];
 
-				$default_noindex = ( 'post' === $post->post_type && ! empty( $titles_cfg['post_noindex'] ) )
-					|| ( 'page' === $post->post_type && ! empty( $titles_cfg['page_noindex'] ) );
+			if ( PostMeta::is_noindex( $post->ID ) ) {
+				$robots['noindex'] = true;
+				unset( $robots['index'] );
+			} else {
+				$robots['index'] = true;
+				unset( $robots['noindex'] );
+			}
 
-				if ( ! empty( $post_rob['noindex'] ) || ( $default_noindex && ! $has_post_choice ) ) {
-					$robots['noindex'] = true;
-					unset( $robots['index'] );
-				} else {
-					$robots['index'] = true;
-					unset( $robots['noindex'] );
-				}
+			if ( ! empty( $post_rob['nofollow'] ) ) {
+				$robots['nofollow'] = true;
+				unset( $robots['follow'] );
+			} else {
+				$robots['follow'] = true;
+				unset( $robots['nofollow'] );
+			}
 
-				if ( ! empty( $post_rob['nofollow'] ) ) {
-					$robots['nofollow'] = true;
-					unset( $robots['follow'] );
-				} else {
-					$robots['follow'] = true;
-					unset( $robots['nofollow'] );
+			foreach ( array( 'noarchive', 'noimageindex', 'nosnippet' ) as $directive ) {
+				if ( ! empty( $post_rob[ $directive ] ) ) {
+					$robots[ $directive ] = true;
 				}
+			}
 
-				foreach ( array( 'noarchive', 'noimageindex', 'nosnippet' ) as $directive ) {
-					if ( ! empty( $post_rob[ $directive ] ) ) {
-						$robots[ $directive ] = true;
-					}
-				}
-
-				if ( ! empty( $adv_rob['max_snippet_enabled'] ) ) {
-					$robots['max-snippet'] = (int) $adv_rob['max_snippet_val'];
-				}
-				if ( ! empty( $adv_rob['max_video_preview_enabled'] ) ) {
-					$robots['max-video-preview'] = (int) $adv_rob['max_video_preview_val'];
-				}
-				if ( ! empty( $adv_rob['max_image_preview_enabled'] ) ) {
-					$robots['max-image-preview'] = $adv_rob['max_image_preview_val'];
-				} else {
-					unset( $robots['max-image-preview'] );
-				}
+			if ( ! empty( $adv_rob['max_snippet_enabled'] ) ) {
+				// Core prints "name:value" only for strings; an integer would print the bare name.
+				$robots['max-snippet'] = (string) (int) $adv_rob['max_snippet_val'];
+			}
+			if ( ! empty( $adv_rob['max_video_preview_enabled'] ) ) {
+				$robots['max-video-preview'] = (string) (int) $adv_rob['max_video_preview_val'];
+			}
+			if ( ! empty( $adv_rob['max_image_preview_enabled'] ) ) {
+				$robots['max-image-preview'] = $adv_rob['max_image_preview_val'];
+			} else {
+				unset( $robots['max-image-preview'] );
 			}
 			return $robots;
 		}
@@ -219,7 +218,7 @@ final class TitlesMetaModule implements ModuleInterface {
 		$titles_cfg  = Settings::get_titles();
 		$title       = $this->resolve_title();
 		$description = $this->resolve_description();
-		$canonical   = $this->resolve_canonical();
+		$canonical   = self::get_canonical_url();
 
 		echo "\n<!-- VSA Smart SEO Suite v" . esc_html( VSA_SEO_VERSION ) . " -->\n";
 
@@ -231,14 +230,14 @@ final class TitlesMetaModule implements ModuleInterface {
 			echo '<link rel="canonical" href="' . esc_url( $canonical ) . '" />' . "\n";
 		}
 
-		$post = is_singular() ? get_queried_object() : null;
-		$meta = ( $post instanceof \WP_Post ) ? PostMeta::get_all( $post->ID ) : null;
+		$post = self::get_seo_post();
+		$meta = $post ? PostMeta::get_all( $post->ID ) : null;
 
-		$social       = $meta ? $meta['social'] : array();
-		$og_title     = ! empty( $social['og_title'] ) ? Variables::replace( $social['og_title'], $post ? array( 'post' => $post ) : array() ) : $title;
-		$og_desc      = ! empty( $social['og_description'] ) ? Variables::replace( $social['og_description'], $post ? array( 'post' => $post ) : array() ) : $description;
-		$og_image     = $this->resolve_social_image( $post, $social, 'og' );
-		$og_type      = is_singular() && ! is_front_page() ? 'article' : 'website';
+		$social   = $meta ? $meta['social'] : array();
+		$og_title = ! empty( $social['og_title'] ) ? Variables::replace( $social['og_title'], $post ? array( 'post' => $post ) : array() ) : $title;
+		$og_desc  = ! empty( $social['og_description'] ) ? Variables::replace( $social['og_description'], $post ? array( 'post' => $post ) : array() ) : $description;
+		$og_image = $this->resolve_social_image( $post, $social );
+		$og_type  = is_singular() && ! is_front_page() ? 'article' : 'website';
 
 		if ( ! empty( $titles_cfg['og_enabled'] ) ) {
 			echo '<meta property="og:locale" content="' . esc_attr( get_locale() ) . '" />' . "\n";
@@ -253,23 +252,31 @@ final class TitlesMetaModule implements ModuleInterface {
 				echo '<meta property="og:url" content="' . esc_url( $canonical ) . '" />' . "\n";
 			}
 			echo '<meta property="og:site_name" content="' . esc_attr( get_bloginfo( 'name' ) ) . '" />' . "\n";
-			if ( $post instanceof \WP_Post && 'article' === $og_type ) {
+			if ( $post && 'article' === $og_type ) {
 				echo '<meta property="article:published_time" content="' . esc_attr( get_the_date( DATE_W3C, $post ) ) . '" />' . "\n";
 				echo '<meta property="article:modified_time" content="' . esc_attr( get_the_modified_date( DATE_W3C, $post ) ) . '" />' . "\n";
 			}
-			if ( '' !== $og_image ) {
-				echo '<meta property="og:image" content="' . esc_url( $og_image ) . '" />' . "\n";
+			if ( '' !== $og_image['url'] ) {
+				echo '<meta property="og:image" content="' . esc_url( $og_image['url'] ) . '" />' . "\n";
+			}
+			if ( $og_image['width'] > 0 && $og_image['height'] > 0 ) {
+				// With its size, Facebook shows the picture already when the page is shared for the first time.
+				echo '<meta property="og:image:width" content="' . absint( $og_image['width'] ) . '" />' . "\n";
+				echo '<meta property="og:image:height" content="' . absint( $og_image['height'] ) . '" />' . "\n";
 			}
 		}
 
 		if ( ! empty( $titles_cfg['twitter_enabled'] ) ) {
-			$use_fb    = ! isset( $social['twitter_use_fb'] ) || ! empty( $social['twitter_use_fb'] );
-			$tw_card   = ! empty( $social['twitter_card_type'] ) ? $social['twitter_card_type'] : $titles_cfg['twitter_card_type'];
-			$tw_title  = ! $use_fb && ! empty( $social['twitter_title'] ) ? Variables::replace( $social['twitter_title'], $post ? array( 'post' => $post ) : array() ) : $og_title;
-			$tw_desc   = ! $use_fb && ! empty( $social['twitter_description'] ) ? Variables::replace( $social['twitter_description'], $post ? array( 'post' => $post ) : array() ) : $og_desc;
-			$tw_image  = ! $use_fb && ! empty( $social['twitter_image'] ) ? $social['twitter_image'] : $og_image;
+			$use_fb   = ! isset( $social['twitter_use_fb'] ) || ! empty( $social['twitter_use_fb'] );
+			$tw_card  = ! empty( $social['twitter_card_type'] ) ? $social['twitter_card_type'] : $titles_cfg['twitter_card_type'];
+			$tw_title = ! $use_fb && ! empty( $social['twitter_title'] ) ? Variables::replace( $social['twitter_title'], $post ? array( 'post' => $post ) : array() ) : $og_title;
+			$tw_desc  = ! $use_fb && ! empty( $social['twitter_description'] ) ? Variables::replace( $social['twitter_description'], $post ? array( 'post' => $post ) : array() ) : $og_desc;
+			$tw_image = ! $use_fb && ! empty( $social['twitter_image'] ) ? $social['twitter_image'] : $og_image['url'];
 
 			echo '<meta name="twitter:card" content="' . esc_attr( $tw_card ) . '" />' . "\n";
+			if ( preg_match( '~(?:twitter|x)\.com/@?(\w+)~i', (string) Settings::get_general()['social_twitter'], $account ) ) {
+				echo '<meta name="twitter:site" content="' . esc_attr( '@' . $account[1] ) . '" />' . "\n";
+			}
 			if ( '' !== $tw_title ) {
 				echo '<meta name="twitter:title" content="' . esc_attr( $tw_title ) . '" />' . "\n";
 			}
@@ -303,40 +310,45 @@ final class TitlesMetaModule implements ModuleInterface {
 		return $title;
 	}
 
+	/**
+	 * Returns the title and description templates of a post that has no text of its own.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return array{title: string, description: string}
+	 */
+	public static function get_templates( \WP_Post $post ) {
+		$cfg    = Settings::get_titles();
+		$prefix = 'page' === $post->post_type ? 'page' : 'post';
+		if ( 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === $post->ID ) {
+			$prefix = 'home';
+		}
+		return array(
+			'title'       => (string) $cfg[ $prefix . '_title' ],
+			'description' => (string) $cfg[ $prefix . '_description' ],
+		);
+	}
+
+	/**
+	 * Resolves the SEO title for the current request before filters.
+	 *
+	 * @return string
+	 */
 	private function resolve_base_title() {
-		$cfg = Settings::get_titles();
-		$blog_page_id = ( is_home() && ! is_front_page() ) ? (int) get_option( 'page_for_posts' ) : 0;
-		if ( $blog_page_id ) {
-			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_TITLE, true );
-			$blog   = get_post( $blog_page_id );
-			if ( '' !== $custom && $blog instanceof \WP_Post ) {
-				return Variables::replace( $custom, array( 'post' => $blog ) );
+		$cfg  = Settings::get_titles();
+		$post = self::get_seo_post();
+		if ( $post ) {
+			$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_TITLE, true );
+			if ( '' !== $custom ) {
+				return Variables::replace( $custom, array( 'post' => $post ) );
 			}
 		}
 
-		if ( is_front_page() || is_home() ) {
-			if ( is_front_page() && is_singular() ) {
-				$post = get_queried_object();
-				if ( $post instanceof \WP_Post ) {
-					$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_TITLE, true );
-					if ( '' !== $custom ) {
-						return Variables::replace( $custom, array( 'post' => $post ) );
-					}
-				}
-			}
+		if ( is_front_page() || ( is_home() && ! $post ) ) {
 			return Variables::replace( (string) $cfg['home_title'] );
 		}
 
-		if ( is_singular() ) {
-			$post = get_queried_object();
-			if ( $post instanceof \WP_Post ) {
-				$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_TITLE, true );
-				if ( '' !== $custom ) {
-					return Variables::replace( $custom, array( 'post' => $post ) );
-				}
-				$tpl = 'page' === $post->post_type ? $cfg['page_title'] : $cfg['post_title'];
-				return Variables::replace( (string) $tpl, array( 'post' => $post ) );
-			}
+		if ( $post ) {
+			return Variables::replace( self::get_templates( $post )['title'], array( 'post' => $post ) );
 		}
 
 		if ( is_category() || is_tag() || is_tax() ) {
@@ -371,39 +383,31 @@ final class TitlesMetaModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function resolve_description() {
-		$cfg = Settings::get_titles();
-		$blog_page_id = ( is_home() && ! is_front_page() ) ? (int) get_option( 'page_for_posts' ) : 0;
-		if ( $blog_page_id ) {
-			$custom = (string) get_post_meta( $blog_page_id, PostMeta::KEY_DESCRIPTION, true );
-			$blog   = get_post( $blog_page_id );
-			if ( '' !== $custom && $blog instanceof \WP_Post ) {
-				return Variables::replace( $custom, array( 'post' => $blog ) );
+		$cfg  = Settings::get_titles();
+		$post = self::get_seo_post();
+		if ( $post ) {
+			$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_DESCRIPTION, true );
+			if ( '' !== $custom ) {
+				return Variables::replace( $custom, array( 'post' => $post ) );
 			}
 		}
 
-		if ( is_front_page() || is_home() ) {
-			if ( is_front_page() && is_singular() ) {
-				$post = get_queried_object();
-				if ( $post instanceof \WP_Post ) {
-					$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_DESCRIPTION, true );
-					if ( '' !== $custom ) {
-						return Variables::replace( $custom, array( 'post' => $post ) );
-					}
-				}
-			}
+		if ( is_front_page() || ( is_home() && ! $post ) ) {
 			return Variables::replace( (string) $cfg['home_description'] );
 		}
 
-		if ( is_singular() ) {
-			$post = get_queried_object();
-			if ( $post instanceof \WP_Post ) {
-				$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_DESCRIPTION, true );
-				if ( '' !== $custom ) {
-					return Variables::replace( $custom, array( 'post' => $post ) );
-				}
-				$tpl = 'page' === $post->post_type ? $cfg['page_description'] : $cfg['post_description'];
-				return Variables::replace( (string) $tpl, array( 'post' => $post ) );
+		if ( $post ) {
+			$text = Variables::replace( self::get_templates( $post )['description'], array( 'post' => $post ) );
+			if ( '' === $text && is_home() ) {
+				// The posts page usually has no content of its own.
+				$text = sprintf(
+					/* translators: 1: posts page title, 2: site name. */
+					__( '%1$s: the latest articles and updates from %2$s.', 'vsa-smart-seo-suite' ),
+					Variables::plain_title( $post ),
+					Variables::decode( get_bloginfo( 'name' ) )
+				);
 			}
+			return $text;
 		}
 
 		if ( is_category() || is_tag() || is_tax() ) {
@@ -413,7 +417,7 @@ final class TitlesMetaModule implements ModuleInterface {
 				if ( '' !== $tpl ) {
 					return Variables::replace( (string) $tpl, array( 'term' => $term ) );
 				}
-				return wp_strip_all_tags( $term->description );
+				return Variables::summary( $term->description );
 			}
 		}
 
@@ -421,20 +425,50 @@ final class TitlesMetaModule implements ModuleInterface {
 	}
 
 	/**
-	 * Resolves canonical URL for current request.
+	 * Returns the canonical URL of the current request, or '' where there is none (404 and search pages).
 	 *
 	 * @return string
 	 */
-	private function resolve_canonical() {
-		$url = $this->resolve_base_canonical();
-		$paged = max( 1, absint( get_query_var( 'paged' ) ) );
-		if ( '' !== $url && $paged > 1 && ! is_singular() ) {
-			$url = get_pagenum_link( $paged );
+	public static function get_canonical_url() {
+		// Page 2 of a list, or of a post split with "Page break" blocks, is a page of its own.
+		$number = absint( get_query_var( is_singular() ? 'page' : 'paged' ) );
+		$post   = self::get_seo_post();
+		$custom = $post ? (string) get_post_meta( $post->ID, PostMeta::KEY_CANONICAL, true ) : '';
+		if ( '' !== $custom && ( is_singular() || $number < 2 ) ) {
+			return $custom;
 		}
-		return $url;
+
+		$url = self::resolve_base_canonical();
+		return '' !== $url ? self::add_page_number( $url, $number, is_singular() && ! is_front_page() ) : '';
 	}
 
-	private function resolve_base_canonical() {
+	/**
+	 * Adds a page number to an address. The address of the request itself is not used, because it can carry
+	 * tracking parameters.
+	 *
+	 * @param string $url     Address of the first page.
+	 * @param int    $number  Page number.
+	 * @param bool   $in_post Whether it is a page of a split post ("/post/2/") rather than of a list ("/page/2/").
+	 * @return string
+	 */
+	private static function add_page_number( $url, $number, $in_post ) {
+		global $wp_rewrite;
+		if ( $number < 2 ) {
+			return $url;
+		}
+		if ( ! $wp_rewrite->using_permalinks() || false !== strpos( $url, '?' ) ) {
+			return add_query_arg( $in_post ? 'page' : 'paged', $number, $url );
+		}
+		$path = $in_post ? (string) $number : $wp_rewrite->pagination_base . '/' . $number;
+		return trailingslashit( $url ) . user_trailingslashit( $path, $in_post ? 'single_paged' : 'paged' );
+	}
+
+	/**
+	 * Resolves the canonical URL of the first page of the current request.
+	 *
+	 * @return string
+	 */
+	private static function resolve_base_canonical() {
 		if ( is_404() || is_search() ) {
 			return '';
 		}
@@ -442,10 +476,6 @@ final class TitlesMetaModule implements ModuleInterface {
 		if ( is_singular() ) {
 			$post = get_queried_object();
 			if ( $post instanceof \WP_Post ) {
-				$custom = (string) get_post_meta( $post->ID, PostMeta::KEY_CANONICAL, true );
-				if ( '' !== $custom ) {
-					return $custom;
-				}
 				return (string) get_permalink( $post );
 			}
 		}
@@ -472,7 +502,8 @@ final class TitlesMetaModule implements ModuleInterface {
 		}
 
 		if ( is_post_type_archive() ) {
-			$link = get_post_type_archive_link( (string) get_query_var( 'post_type' ) );
+			$types = (array) get_query_var( 'post_type' );
+			$link  = get_post_type_archive_link( (string) reset( $types ) );
 			return $link ? (string) $link : '';
 		}
 
@@ -490,24 +521,35 @@ final class TitlesMetaModule implements ModuleInterface {
 	}
 
 	/**
-	 * Resolves social preview image URL (custom OG -> featured image -> default social image).
+	 * Returns the picture shown with a shared link: the one chosen for the post, else the main picture of the
+	 * post, else the default picture, else the site logo.
 	 *
 	 * @param \WP_Post|null        $post   Current post.
-	 * @param array<string, mixed> $social Social meta array.
-	 * @param string               $net    Network ('og' or 'twitter').
-	 * @return string
+	 * @param array<string, mixed> $social Social settings of the post.
+	 * @return array{url: string, width: int, height: int}
 	 */
-	private function resolve_social_image( $post, array $social, $net ) {
-		if ( 'og' === $net && ! empty( $social['og_image'] ) ) {
-			return (string) $social['og_image'];
-		}
-		if ( $post instanceof \WP_Post && has_post_thumbnail( $post ) ) {
-			$img = get_the_post_thumbnail_url( $post, 'full' );
-			if ( $img ) {
-				return (string) $img;
+	private function resolve_social_image( $post, array $social ) {
+		$chosen = isset( $social['og_image'] ) ? (string) $social['og_image'] : '';
+		if ( '' === $chosen && $post ) {
+			$image = PostImages::get_main( $post, true );
+			if ( '' !== $image['url'] ) {
+				return $image;
 			}
 		}
-		$titles_cfg = Settings::get_titles();
-		return ! empty( $titles_cfg['default_social_image'] ) ? (string) $titles_cfg['default_social_image'] : '';
+		return array(
+			'url'    => '' !== $chosen ? $chosen : self::get_default_social_image(),
+			'width'  => 0,
+			'height' => 0,
+		);
+	}
+
+	/**
+	 * Returns the picture that is shared for a page without one: the default picture, or else the logo of the site.
+	 *
+	 * @return string
+	 */
+	public static function get_default_social_image() {
+		$chosen = (string) Settings::get_titles()['default_social_image'];
+		return '' !== $chosen ? $chosen : Settings::get_logo_url();
 	}
 }

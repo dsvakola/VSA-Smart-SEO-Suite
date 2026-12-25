@@ -9,6 +9,7 @@ namespace VSA\SmartSeoSuite\Modules\RelatedPosts;
 
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Core\Settings;
+use VSA\SmartSeoSuite\Core\Variables;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -29,42 +30,6 @@ class RelatedPostsModule implements ModuleInterface {
 	}
 
 	/**
-	 * Module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( 'Related Posts', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Attractive related-post cards below your content, matched by shared categories and/or tags.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'on_page';
-	}
-
-	/**
-	 * Off by default so a theme's own related posts keep working until you switch.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return false;
-	}
-
-	/**
 	 * Registers hooks.
 	 *
 	 * @return void
@@ -72,9 +37,10 @@ class RelatedPostsModule implements ModuleInterface {
 	public function boot() {
 		add_filter( 'the_content', array( $this, 'append_to_content' ), 30 );
 		add_shortcode( 'vsa_seo_related_posts', array( $this, 'shortcode' ) );
-		add_action( 'save_post', array( __CLASS__, 'flush_cache' ) );
-		add_action( 'deleted_post', array( __CLASS__, 'flush_cache' ) );
-		add_action( 'set_object_terms', array( __CLASS__, 'flush_cache' ) );
+		add_action( 'transition_post_status', array( __CLASS__, 'on_status_change' ), 10, 3 );
+		add_action( 'deleted_post', array( __CLASS__, 'on_post_deleted' ), 10, 2 );
+		add_action( 'set_object_terms', array( __CLASS__, 'on_terms_set' ), 10, 6 );
+		( new NotFoundPage( $this ) )->boot();
 	}
 
 	/**
@@ -83,7 +49,59 @@ class RelatedPostsModule implements ModuleInterface {
 	 * @return void
 	 */
 	public static function flush_cache() {
-		update_option( self::OPTION_CACHE_VER, time(), false );
+		update_option( self::OPTION_CACHE_VER, (string) microtime( true ), true );
+	}
+
+	/**
+	 * Invalidates the cache once, at the end of the request.
+	 *
+	 * @return void
+	 */
+	private static function flush_cache_later() {
+		add_action( 'shutdown', array( __CLASS__, 'flush_cache' ) );
+	}
+
+	/**
+	 * Clears the cache when a post that visitors can see is published, changed or taken offline.
+	 *
+	 * @param string   $new_status New status.
+	 * @param string   $old_status Old status.
+	 * @param \WP_Post $post       Post.
+	 * @return void
+	 */
+	public static function on_status_change( $new_status, $old_status, $post ) {
+		if ( ( 'publish' === $new_status || 'publish' === $old_status ) && is_post_type_viewable( $post->post_type ) ) {
+			self::flush_cache_later();
+		}
+	}
+
+	/**
+	 * Clears the cache when a published post is deleted without going through the trash.
+	 *
+	 * @param int      $post_id Post ID.
+	 * @param \WP_Post $post    Post.
+	 * @return void
+	 */
+	public static function on_post_deleted( $post_id, $post ) {
+		self::on_status_change( 'deleted', $post->post_status, $post );
+	}
+
+	/**
+	 * Clears the cache when the categories or tags of a published post change.
+	 *
+	 * @param int               $object_id  Post ID.
+	 * @param array<int|string> $terms      Terms.
+	 * @param array<int|string> $tt_ids     New term taxonomy IDs.
+	 * @param string            $taxonomy   Taxonomy.
+	 * @param bool              $append     Whether terms were added to the old ones.
+	 * @param array<int|string> $old_tt_ids Old term taxonomy IDs.
+	 * @return void
+	 */
+	public static function on_terms_set( $object_id, $terms, $tt_ids, $taxonomy, $append, $old_tt_ids ) {
+		$changed = array_diff( $tt_ids, $old_tt_ids ) || array_diff( $old_tt_ids, $tt_ids );
+		if ( $changed && in_array( $taxonomy, array( 'category', 'post_tag' ), true ) && 'publish' === get_post_status( $object_id ) ) {
+			self::flush_cache_later();
+		}
 	}
 
 	/**
@@ -114,8 +132,8 @@ class RelatedPostsModule implements ModuleInterface {
 	 * @return string
 	 */
 	public function shortcode( $atts ) {
-		$cfg  = Settings::get_related();
-		$atts = shortcode_atts(
+		$cfg          = Settings::get_related();
+		$atts         = shortcode_atts(
 			array(
 				'limit' => $cfg['limit'],
 				'match' => $cfg['match_by'],
@@ -147,19 +165,9 @@ class RelatedPostsModule implements ModuleInterface {
 		$limit = max( 1, min( 12, absint( $cfg['limit'] ) ) );
 		$match = (string) $cfg['match_by'];
 
-		$cat_ids = array();
-		$tag_ids = array();
-		if ( 'tag' !== $match ) {
-			$cat_ids = wp_get_post_terms( $post_id, 'category', array( 'fields' => 'ids' ) );
-			$cat_ids = is_wp_error( $cat_ids ) ? array() : array_map( 'intval', $cat_ids );
-		}
-		if ( 'category' !== $match ) {
-			$tag_ids = wp_get_post_terms( $post_id, 'post_tag', array( 'fields' => 'ids' ) );
-			$tag_ids = is_wp_error( $tag_ids ) ? array() : array_map( 'intval', $tag_ids );
-		}
-		// Ignore the default "Uncategorized" bucket: it relates nothing.
-		$default_cat = (int) get_option( 'default_category' );
-		$cat_ids     = array_values( array_diff( $cat_ids, array( $default_cat ) ) );
+		// The default category ("Uncategorized") relates nothing.
+		$cat_ids = 'tag' === $match ? array() : array_values( array_diff( self::get_term_ids( $post, 'category' ), array( (int) get_option( 'default_category' ) ) ) );
+		$tag_ids = 'category' === $match ? array() : self::get_term_ids( $post, 'post_tag' );
 
 		$tax_query = array( 'relation' => 'OR' );
 		if ( $cat_ids ) {
@@ -184,8 +192,7 @@ class RelatedPostsModule implements ModuleInterface {
 			array(
 				'post_type'           => $post->post_type,
 				'post_status'         => 'publish',
-				'post__not_in'        => array( $post_id ),
-				'posts_per_page'      => min( 60, $limit * 8 ),
+				'posts_per_page'      => min( 60, $limit * 8 ) + 1,
 				'orderby'             => 'date',
 				'order'               => 'DESC',
 				'no_found_rows'       => true,
@@ -197,13 +204,11 @@ class RelatedPostsModule implements ModuleInterface {
 
 		$scored = array();
 		foreach ( $candidates as $i => $cand ) {
-			$score = 0;
-			if ( $cat_ids ) {
-				$score += 2 * count( array_intersect( $cat_ids, array_map( 'intval', wp_get_post_terms( $cand->ID, 'category', array( 'fields' => 'ids' ) ) ) ) );
+			if ( (int) $cand->ID === (int) $post_id ) {
+				continue;
 			}
-			if ( $tag_ids ) {
-				$score += 3 * count( array_intersect( $tag_ids, array_map( 'intval', wp_get_post_terms( $cand->ID, 'post_tag', array( 'fields' => 'ids' ) ) ) ) );
-			}
+			$score    = 2 * count( array_intersect( $cat_ids, self::get_term_ids( $cand, 'category' ) ) )
+				+ 3 * count( array_intersect( $tag_ids, self::get_term_ids( $cand, 'post_tag' ) ) );
 			$scored[] = array( $score, -$i, $cand );
 		}
 		usort(
@@ -218,6 +223,18 @@ class RelatedPostsModule implements ModuleInterface {
 			$out[] = $row[2];
 		}
 		return $out;
+	}
+
+	/**
+	 * Returns the term IDs of a post from WordPress' own cache, which a post query fills for all its posts.
+	 *
+	 * @param \WP_Post $post     Post.
+	 * @param string   $taxonomy Taxonomy.
+	 * @return array<int, int>
+	 */
+	private static function get_term_ids( \WP_Post $post, $taxonomy ) {
+		$terms = get_the_terms( $post, $taxonomy );
+		return is_array( $terms ) ? wp_list_pluck( $terms, 'term_id' ) : array();
 	}
 
 	/**
@@ -248,28 +265,49 @@ class RelatedPostsModule implements ModuleInterface {
 	 * @return string
 	 */
 	private function build_html( $post_id, array $cfg ) {
-		$posts = self::find_related( $post_id, $cfg );
+		return $this->cards_html( self::find_related( $post_id, $cfg ), $cfg, (string) $cfg['heading'], 'vsa-seo-related' );
+	}
+
+	/**
+	 * Renders a card grid for the given posts.
+	 *
+	 * @param \WP_Post[]           $posts   Posts to show.
+	 * @param array<string, mixed> $cfg     Related settings.
+	 * @param string               $heading Heading text ('' hides it).
+	 * @param string               $classes Extra section classes.
+	 * @return string
+	 */
+	public function cards_html( array $posts, array $cfg, $heading, $classes = 'vsa-seo-related' ) {
 		if ( empty( $posts ) ) {
 			return '';
 		}
 		$cols  = max( 1, min( 4, absint( $cfg['columns'] ) ) );
 		$words = max( 10, min( 120, absint( $cfg['excerpt_words'] ) ) );
+		$label = '' !== trim( $heading ) ? $heading : __( 'Related Posts', 'vsa-smart-seo-suite' );
 
-		$html = '<section class="vsa-seo-related" aria-label="' . esc_attr( $cfg['heading'] ) . '">';
-		if ( '' !== trim( (string) $cfg['heading'] ) ) {
-			$html .= '<h2 class="vsa-seo-related-heading">' . esc_html( $cfg['heading'] ) . '</h2>';
+		$html = '<section class="' . esc_attr( $classes ) . '" aria-label="' . esc_attr( $label ) . '">';
+		if ( '' !== trim( $heading ) ) {
+			$html .= '<h2 class="vsa-seo-related-heading">' . esc_html( $heading ) . '</h2>';
 		}
 		$html .= '<div class="vsa-seo-related-grid" style="--vsa-rel-cols:' . (int) $cols . '">';
 
 		foreach ( $posts as $p ) {
 			$url   = get_permalink( $p );
 			$title = get_the_title( $p );
-			$raw   = '' !== trim( (string) $p->post_excerpt ) ? $p->post_excerpt : strip_shortcodes( $p->post_content );
-			$text  = wp_trim_words( wp_strip_all_tags( $raw ), $words, '…' );
+			$raw   = '' !== trim( (string) $p->post_excerpt ) ? $p->post_excerpt : $p->post_content;
+			$raw   = '' !== (string) $p->post_password ? '' : $raw; // Never show text of a protected post.
+			$text  = wp_trim_words( Variables::plain_text( $raw ), $words, '…' );
 
 			$html .= '<article class="vsa-seo-related-card">';
 			if ( ! empty( $cfg['show_image'] ) ) {
-				$thumb = get_the_post_thumbnail( $p, 'medium_large', array( 'loading' => 'lazy', 'alt' => $title ) );
+				$thumb = get_the_post_thumbnail(
+					$p,
+					'medium_large',
+					array(
+						'loading' => 'lazy',
+						'alt'     => $title,
+					)
+				);
 				if ( $thumb ) {
 					$html .= '<a class="vsa-seo-related-thumb" href="' . esc_url( $url ) . '" tabindex="-1" aria-hidden="true">' . $thumb . '</a>';
 				}

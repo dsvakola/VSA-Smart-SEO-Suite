@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<ruleset name="VSA Smart SEO Suite">
+	<description>Coding standards for VSA Smart SEO Suite.</description>
+
+	<file>./includes</file>
+	<file>./vsa-smart-seo-suite.php</file>
+	<file>./uninstall.php</file>
+	<arg name="extensions" value="php"/>
+
+	<config name="testVersion" value="7.4-"/>
+	<config name="minimum_wp_version" value="6.2"/>
+
+	<rule ref="WordPress">
+		<!-- Classes are loaded by a PSR-4 style autoloader (ClassName.php). -->
+		<exclude name="WordPress.Files.FileName"/>
+	</rule>
+	<rule ref="PHPCompatibilityWP">
+		<!-- Only about a future PHP change of trim() defaults; no effect on this code. -->
+		<exclude name="PHPCompatibility.ParameterValues.NewTrimCharactersDefault"/>
+	</rule>
+
+	<rule ref="WordPress.WP.I18n">
+		<properties>
+			<property name="text_domain" type="array">
+				<element value="vsa-smart-seo-suite"/>
+			</property>
+		</properties>
+	</rule>
+	<rule ref="WordPress.WP.Capabilities">
+		<properties>
+			<property name="custom_capabilities" type="array">
+				<element value="vsa_seo_edit_advanced"/>
+				<element value="vsa_seo_manage_options"/>
+				<element value="vsa_seo_manage_redirects"/>
+				<element value="vsa_seo_use_ai"/>
+				<element value="vsa_seo_view_analytics"/>
+			</property>
+		</properties>
+	</rule>
+</ruleset>

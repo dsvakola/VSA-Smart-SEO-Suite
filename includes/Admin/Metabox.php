@@ -1,6 +1,6 @@
 <?php
 /**
- * Classic Editor and Elementor-compatible SEO metabox.
+ * SEO box of the Classic Editor.
  *
  * @package VSA\SmartSeoSuite\Admin
  */
@@ -8,8 +8,6 @@
 namespace VSA\SmartSeoSuite\Admin;
 
 use VSA\SmartSeoSuite\Core\Variables;
-use VSA\SmartSeoSuite\Core\RestApi;
-use VSA\SmartSeoSuite\Core\Settings;
 use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
 
 defined( 'ABSPATH' ) || exit;
@@ -42,10 +40,7 @@ final class Metabox {
 	 * @return void
 	 */
 	public static function register_metabox() {
-		$post_types = get_post_types( array( 'public' => true ), 'names' );
-		unset( $post_types['attachment'] );
-
-		foreach ( $post_types as $post_type ) {
+		foreach ( PostMeta::get_post_types() as $post_type ) {
 			add_meta_box(
 				'vsa_seo_metabox',
 				__( 'VSA Smart SEO Suite', 'vsa-smart-seo-suite' ),
@@ -54,7 +49,7 @@ final class Metabox {
 				'normal',
 				'high',
 				array(
-					'__back_compat_meta_box'         => true,
+					'__back_compat_meta_box'             => true,
 					'__block_editor_compatible_meta_box' => true,
 				)
 			);
@@ -78,73 +73,17 @@ final class Metabox {
 		if ( ! $screen || ( method_exists( $screen, 'is_block_editor' ) && $screen->is_block_editor() ) ) {
 			return;
 		}
+		$post = get_post();
+		if ( ! $post instanceof \WP_Post || ! PostMeta::is_supported( $post->post_type ) ) {
+			return;
+		}
 
-		wp_enqueue_media();
-
-		wp_enqueue_style(
-			'vsa-seo-editor',
-			VSA_SEO_URL . 'assets/css/editor.css',
-			array(),
-			VSA_SEO_VERSION
-		);
-
-		wp_enqueue_script(
-			'vsa-seo-analyzer-core',
-			VSA_SEO_URL . 'assets/js/analyzer-core.js',
-			array(),
-			VSA_SEO_VERSION,
-			true
-		);
-
-		wp_enqueue_script(
-			'vsa-seo-serp-preview',
-			VSA_SEO_URL . 'assets/js/serp-preview.js',
-			array( 'vsa-seo-analyzer-core' ),
-			VSA_SEO_VERSION,
-			true
-		);
-
-		wp_enqueue_script(
-			'vsa-seo-schema-modal',
-			VSA_SEO_URL . 'assets/js/schema-modal.js',
-			array(),
-			VSA_SEO_VERSION,
-			true
-		);
-
-		wp_enqueue_script(
-			'vsa-seo-metabox-classic',
-			VSA_SEO_URL . 'assets/js/metabox-classic.js',
-			array( 'vsa-seo-analyzer-core', 'vsa-seo-serp-preview', 'vsa-seo-schema-modal' ),
-			VSA_SEO_VERSION,
-			true
-		);
-
-		global $post;
-		$post_id    = $post instanceof \WP_Post ? $post->ID : 0;
-		$titles_cfg = Settings::get_titles();
-		$meta       = $post_id ? PostMeta::get_all( $post_id ) : array();
-
-		wp_localize_script(
-			'vsa-seo-metabox-classic',
-			'vsaSeoClassicData',
+		EditorAssets::enqueue(
+			'metabox-classic',
+			$post,
 			array(
-				'postId'             => $post_id,
-				'postType'           => $screen->post_type,
-				'restUrl'            => esc_url_raw( rest_url( RestApi::NAMESPACE . '/' ) ),
-				'restNonce'          => wp_create_nonce( 'wp_rest' ),
-				'siteName'           => get_bloginfo( 'name' ),
-				'siteDesc'           => get_bloginfo( 'description' ),
-				'siteUrl'            => home_url( '/' ),
-				'separator'          => (string) $titles_cfg['separator'],
-				'postTitleTemplate'  => (string) $titles_cfg['post_title'],
-				'pageTitleTemplate'  => (string) $titles_cfg['page_title'],
-				'postDescTemplate'   => (string) $titles_cfg['post_description'],
-				'pageDescTemplate'   => (string) $titles_cfg['page_description'],
-				'defaultSocialImage' => (string) $titles_cfg['default_social_image'],
-				'featuredImage'      => $post_id && has_post_thumbnail( $post_id ) ? (string) get_the_post_thumbnail_url( $post_id, 'full' ) : '',
-				'canEditAdvanced'    => PostMeta::can_edit_advanced(),
-				'meta'               => $meta,
+				'meta'          => PostMeta::get_all( $post->ID ),
+				'featuredImage' => (string) get_the_post_thumbnail_url( $post, 'full' ),
 			)
 		);
 	}
@@ -200,6 +139,10 @@ final class Metabox {
 		if ( wp_is_post_revision( $post_id ) || 'attachment' === $post->post_type ) {
 			return;
 		}
+		// Saving one post can save others too, such as the variations of a product. The form is not about them.
+		if ( ! isset( $_POST['post_ID'] ) || absint( $_POST['post_ID'] ) !== (int) $post_id ) {
+			return;
+		}
 		if ( ! current_user_can( 'edit_post', $post_id ) ) {
 			return;
 		}
@@ -240,20 +183,10 @@ final class Metabox {
 				PostMeta::store( $post_id, PostMeta::KEY_CANONICAL, esc_url_raw( (string) $raw['canonical'] ) );
 			}
 			if ( isset( $raw['robots'] ) ) {
-				$robots_json = PostMeta::sanitize_json_robots( (string) $raw['robots'] );
-				$robots_arr  = PostMeta::decode_input( $robots_json );
-				$has_flag    = false;
-				foreach ( array( 'noindex', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ) as $flag ) {
-					if ( ! empty( $robots_arr[ $flag ] ) ) {
-						$has_flag = true;
-					}
-				}
-				if ( $has_flag ) {
-					PostMeta::store( $post_id, PostMeta::KEY_ROBOTS, $robots_json );
-				} else {
-					// Untouched defaults are not stored so the global Titles & Meta noindex rules still apply.
-					delete_post_meta( $post_id, PostMeta::KEY_ROBOTS );
-				}
+				$robots  = PostMeta::sanitize_json_robots( (string) $raw['robots'] );
+				$default = PostMeta::default_robots( $post->post_type, $post_id );
+				// The untouched default is not stored, so that the Titles & Meta settings still apply to the post.
+				PostMeta::store( $post_id, PostMeta::KEY_ROBOTS, PostMeta::decode_input( $robots ) === $default ? '' : $robots );
 			}
 			if ( isset( $raw['advanced_robots'] ) ) {
 				PostMeta::store( $post_id, PostMeta::KEY_ADVANCED_ROBOTS, PostMeta::sanitize_json_advanced_robots( (string) $raw['advanced_robots'] ) );

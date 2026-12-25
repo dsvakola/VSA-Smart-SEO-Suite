@@ -1,23 +1,52 @@
 # VSA Smart SEO Suite
 
-100% free, modular WordPress SEO suite developed by **Prof. Dattaraj S. Vidyasagar** and **Prof. Yash Vidyasagar** for **Vidyasagar Academy** ([https://vsa.edu.in/](https://vsa.edu.in/)).
+A free WordPress plugin that helps search engines to find and understand a website, and tells its owner in plain words what to improve.
 
-Zero paid subscriptions, zero feature paywalls, and zero upgrade nags.
+Developed by **Prof. Dattaraj S. Vidyasagar** and **Prof. Yash D. Vidyasagar** for **Vidyasagar Academy** ([https://vsa.edu.in/software/](https://vsa.edu.in/software/)). Every feature is free: there is no paid version, no account and no advertising.
 
 ## Features
 
-- **Modular Control Center**: Toggle only the SEO modules you need.
-- **Live On-Page SEO & Readability Analyzer (0-100)**: Works in both Gutenberg Block Editor (React sidebar + live toolbar score pills) and Classic Editor / Elementor metabox, with unlimited focus keywords and Pillar Content mode.
-- **Dynamic Titles, Meta, Canonical, Robots & Social Cards**: Global templates, full Robots + Advanced Robots Meta (`max-snippet`, `max-video-preview`, `max-image-preview`), Open Graph, Twitter/X Cards, and Preview Snippet Editor Modal.
-- **Rich JSON-LD Schema Graph (20+ Types & Custom Schema)**: Unlimited schemas per post including Article, Book, Course, Dataset, Event, FAQPage, FactCheck, HowTo, JobPosting, LocalBusiness, Movie, Music, Person, PodcastEpisode, Product (WooCommerce auto-sync), Recipe, Restaurant, Service, SoftwareApplication, VideoObject, and Custom JSON-LD.
-- **XML Sitemaps & IndexNow**: Local XSL-styled XML sitemaps (posts, pages, CPTs, taxonomies, images, news, video) and opt-in IndexNow instant indexing.
-- **Redirections & Auto-Pruned 404 Monitor**: 301/302/307/410/451 redirects, prefix/regex matching, auto-redirect on slug change, CSV import/export, and aggregated 404 logs with daily WP-Cron pruning.
-- **Image SEO, Breadcrumbs & Link Counter**: Non-destructive alt/title fallbacks, `[vsa_seo_breadcrumbs]` shortcode + Gutenberg block, and internal link counting & suggestions.
-- **Setup Wizard, Batched Importer & Optional BYOK AI**: Migrate from Rank Math or Yoast SEO in batches, or connect your own Gemini/OpenAI key.
+**While you write**
 
-## Support & License
+- SEO score from 0 to 100 with clear tips, in the block editor and in the classic editor, for as many focus keywords as you like
+- Preview for Google and social media that changes while you type
+- Suggestions for links to your other posts
+
+**For the whole site**
+
+- Titles and descriptions made from patterns, with examples from your own site
+- Title, text and picture for links that are shared on Facebook, WhatsApp or X
+- Sitemaps for posts, pages, other content types, categories, tags, images, news and videos, readable in the browser
+- Schema (JSON-LD) in simple forms: article, product, course, event, recipe, job, local business, video and more, with the data of WooCommerce products
+- Redirects (301, 302, 307, 410, 451; exact, prefix or regex) with CSV import and export, and a 404 Monitor
+- Setup Wizard, and a site check that finds common mistakes which keep a site out of Google
+- Breadcrumbs as a block or with the shortcode `[vsa_seo_breadcrumbs]`
+- Alt texts for images that have none, without changing your posts
+- Import from Rank Math and Yoast SEO, backup of the settings as a file, and a Role Manager
+
+**Optional, off until you switch it on**
+
+- Auto SEO Audit: scores all posts and pages, finds images without alt text; every change can be undone
+- Website Statistics without cookies, counted on your own server
+- Related Posts and a helpful 404 page
+- Instant Indexing (IndexNow)
+- Content AI with your own Google Gemini or OpenAI key
+
+## Requirements
+
+WordPress 6.2 or later and PHP 7.4 or later.
+
+## Installation
+
+1. Download the file `vsa-smart-seo-suite-<version>.zip` from this repository.
+2. In WordPress, open **Plugins > Add New Plugin > Upload Plugin**, choose the file, and press **Install Now** and **Activate**.
+3. Press **Start the Setup Wizard** in the welcome message.
+
+The file `readme.txt` holds the answers to common questions and the list of changes.
+
+## Support and License
 
 - Support: `softinquiry@vsa.edu.in`
-- Website: [https://vsa.edu.in/](https://vsa.edu.in/)
+- Website: [https://vsa.edu.in/software/](https://vsa.edu.in/software/)
 - Privacy: [privacy-policy.md](privacy-policy.md)
 - License: [GPLv3 or later](https://www.gnu.org/licenses/gpl-3.0.html)

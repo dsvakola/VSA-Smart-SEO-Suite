@@ -7,6 +7,8 @@
 
 namespace VSA\SmartSeoSuite\Database;
 
+use VSA\SmartSeoSuite\Core\Variables;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -35,7 +37,7 @@ final class Log404Repository {
 	public static function record( $url, $referrer = '', $user_agent = '' ) {
 		global $wpdb;
 
-		$clean_url = substr( sanitize_text_field( (string) $url ), 0, 500 );
+		$clean_url = mb_substr( Variables::sanitize_template( (string) $url ), 0, 500, 'UTF-8' );
 		if ( '' === $clean_url ) {
 			return;
 		}

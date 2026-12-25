@@ -1,24 +1,18 @@
 (function (wp) {
 	'use strict';
 
-	if (!wp || !wp.blocks || !wp.element) {
-		return;
-	}
-
 	const { registerBlockType } = wp.blocks;
 	const { createElement: el } = wp.element;
-	const ServerSideRender = wp.serverSideRender;
+	const { useBlockProps } = wp.blockEditor;
 
 	registerBlockType('vsa-smart-seo-suite/breadcrumbs', {
+		apiVersion: 3,
 		title: 'VSA SEO Breadcrumbs',
 		description: 'Displays accessible navigation breadcrumbs synced with Schema.org BreadcrumbList.',
 		icon: 'arrow-right-alt2',
 		category: 'widgets',
 		edit: function () {
-			if (ServerSideRender) {
-				return el(ServerSideRender, { block: 'vsa-smart-seo-suite/breadcrumbs' });
-			}
-			return el('div', { style: { padding: '10px', border: '1px dashed #cbd5e1' } }, 'VSA Smart SEO Breadcrumbs');
+			return el('div', useBlockProps(), el(wp.serverSideRender, { block: 'vsa-smart-seo-suite/breadcrumbs' }));
 		},
 		save: function () {
 			return null;

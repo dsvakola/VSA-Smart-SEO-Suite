@@ -9,6 +9,7 @@ namespace VSA\SmartSeoSuite\Modules\LinkCounter;
 
 use VSA\SmartSeoSuite\Core\ModuleInterface;
 use VSA\SmartSeoSuite\Database\LinkRepository;
+use VSA\SmartSeoSuite\Modules\SeoAnalyzer\PostMeta;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -16,6 +17,21 @@ defined( 'ABSPATH' ) || exit;
  * Class LinkCounterModule
  */
 final class LinkCounterModule implements ModuleInterface {
+
+	/**
+	 * Cron hook that scans the links of existing posts.
+	 */
+	public const HOOK_REINDEX = 'vsa_seo_links_reindex';
+
+	/**
+	 * Option that is set once every existing post was scanned.
+	 */
+	public const OPTION_REINDEXED = 'vsa_seo_links_reindexed';
+
+	/**
+	 * Posts scanned per cron run.
+	 */
+	private const BATCH_SIZE = 25;
 
 	/**
 	 * Returns module ID.
@@ -27,42 +43,6 @@ final class LinkCounterModule implements ModuleInterface {
 	}
 
 	/**
-	 * Returns module display name.
-	 *
-	 * @return string
-	 */
-	public function get_name() {
-		return __( 'Internal Link Counter & Suggestions', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns module description.
-	 *
-	 * @return string
-	 */
-	public function get_description() {
-		return __( 'Tracks incoming and outgoing links per post and recommends relevant internal links inside the editor.', 'vsa-smart-seo-suite' );
-	}
-
-	/**
-	 * Returns category key.
-	 *
-	 * @return string
-	 */
-	public function get_category() {
-		return 'on_page';
-	}
-
-	/**
-	 * Enabled by default.
-	 *
-	 * @return bool
-	 */
-	public function is_default_enabled() {
-		return true;
-	}
-
-	/**
 	 * Boots post save link indexing.
 	 *
 	 * @return void
@@ -70,11 +50,18 @@ final class LinkCounterModule implements ModuleInterface {
 	public function boot() {
 		add_action( 'save_post', array( $this, 'index_post_links' ), 20, 2 );
 		add_action( 'before_delete_post', array( LinkRepository::class, 'delete_post_links' ) );
-		add_action( 'vsa_seo_links_reindex', array( __CLASS__, 'reindex_batch' ) );
+		add_action( self::HOOK_REINDEX, array( __CLASS__, 'reindex_batch' ) );
+		add_action( 'admin_init', array( __CLASS__, 'schedule_reindex' ) );
+	}
 
-		// One-time background re-scan so existing content gets link counts without re-saving every post.
-		if ( ! get_option( 'vsa_seo_links_reindexed' ) && ! wp_next_scheduled( 'vsa_seo_links_reindex' ) ) {
-			wp_schedule_single_event( time() + 60, 'vsa_seo_links_reindex' );
+	/**
+	 * Starts the one-time background scan, so existing posts get link counts without being saved again.
+	 *
+	 * @return void
+	 */
+	public static function schedule_reindex() {
+		if ( ! get_option( self::OPTION_REINDEXED ) && ! wp_next_scheduled( self::HOOK_REINDEX ) ) {
+			wp_schedule_single_event( time() + MINUTE_IN_SECONDS, self::HOOK_REINDEX );
 		}
 	}
 
@@ -89,24 +76,21 @@ final class LinkCounterModule implements ModuleInterface {
 		if ( wp_is_post_revision( $post_id ) || wp_is_post_autosave( $post_id ) ) {
 			return;
 		}
-		if ( ! $post instanceof \WP_Post || 'attachment' === $post->post_type ) {
-			return;
+		if ( $post instanceof \WP_Post && PostMeta::is_supported( $post->post_type ) ) {
+			self::index_post( $post );
 		}
-		$pt_obj = get_post_type_object( $post->post_type );
-		if ( ! $pt_obj || empty( $pt_obj->public ) ) {
-			return;
-		}
-
-		$links = self::extract_links_from_html( (string) $post->post_content );
-		LinkRepository::replace_post_links( $post_id, $links );
 	}
 
 	/**
-	 * Extracts structured link entries from HTML content.
+	 * Stores the links of one post.
 	 *
-	 * @param string $html Post HTML content.
-	 * @return array<int, array<string, mixed>>
+	 * @param \WP_Post $post Post.
+	 * @return void
 	 */
+	private static function index_post( \WP_Post $post ) {
+		LinkRepository::replace_post_links( $post->ID, self::extract_links_from_html( (string) $post->post_content, (string) get_permalink( $post ) ) );
+	}
+
 	/**
 	 * Re-indexes links for one batch of published posts, then reschedules itself until done.
 	 *
@@ -114,87 +98,84 @@ final class LinkCounterModule implements ModuleInterface {
 	 */
 	public static function reindex_batch() {
 		$offset = (int) get_option( 'vsa_seo_links_reindex_offset', 0 );
-		$types  = array_values( array_diff( get_post_types( array( 'public' => true ), 'names' ), array( 'attachment' ) ) );
-		$ids    = get_posts(
+		$posts  = get_posts(
 			array(
-				'post_type'              => $types,
+				'post_type'              => PostMeta::get_post_types(),
 				'post_status'            => 'publish',
-				'posts_per_page'         => 50,
+				'posts_per_page'         => self::BATCH_SIZE,
 				'offset'                 => $offset,
 				'orderby'                => 'ID',
 				'order'                  => 'ASC',
-				'fields'                 => 'ids',
 				'no_found_rows'          => true,
 				'update_post_term_cache' => false,
 				'update_post_meta_cache' => false,
 			)
 		);
 
-		foreach ( $ids as $id ) {
-			$post = get_post( $id );
-			if ( $post instanceof \WP_Post ) {
-				LinkRepository::replace_post_links( $id, self::extract_links_from_html( (string) $post->post_content ) );
-			}
-		}
+		array_map( array( __CLASS__, 'index_post' ), $posts );
 
-		if ( count( $ids ) < 50 ) {
+		if ( count( $posts ) < self::BATCH_SIZE ) {
 			delete_option( 'vsa_seo_links_reindex_offset' );
-			update_option( 'vsa_seo_links_reindexed', '1', false );
+			update_option( self::OPTION_REINDEXED, '1', false );
 			return;
 		}
 
-		update_option( 'vsa_seo_links_reindex_offset', $offset + 50, false );
-		wp_schedule_single_event( time() + 30, 'vsa_seo_links_reindex' );
+		update_option( 'vsa_seo_links_reindex_offset', $offset + self::BATCH_SIZE, false );
+		wp_schedule_single_event( time() + MINUTE_IN_SECONDS, self::HOOK_REINDEX );
 	}
 
-	public static function extract_links_from_html( $html ) {
-		if ( '' === $html || false === stripos( $html, '<a' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+	/**
+	 * Extracts links (URL, type, attributes) from post HTML.
+	 *
+	 * @param string $html Post HTML.
+	 * @param string $base Address of the post, for links without a domain.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function extract_links_from_html( $html, $base ) {
+		if ( false === stripos( $html, '<a' ) ) {
 			return array();
 		}
 
-		$site_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
-		$site_host = preg_replace( '/^www\./', '', $site_host );
+		$site_host = self::get_host( home_url( '/' ) );
 		$tags      = new \WP_HTML_Tag_Processor( $html );
 		$links     = array();
+		$targets   = array();
 
 		while ( $tags->next_tag( 'a' ) ) {
 			$href = trim( (string) $tags->get_attribute( 'href' ) );
-			if ( '' === $href || 0 === strpos( $href, '#' ) || 0 === stripos( $href, 'javascript:' ) || 0 === stripos( $href, 'mailto:' ) || 0 === stripos( $href, 'tel:' ) ) {
+			// Skips e-mail addresses, phone numbers, scripts and places on the same page.
+			if ( '' === $href || '#' === $href[0] || preg_match( '/^(?!https?:)[a-z][a-z0-9+.\-]*:/i', $href ) ) {
+				continue;
+			}
+			$url  = \WP_Http::make_absolute_url( $href, $base );
+			$host = self::get_host( $url );
+			if ( '' === $host ) {
 				continue;
 			}
 
-			$rel      = strtolower( (string) $tags->get_attribute( 'rel' ) );
-			$nofollow = false !== strpos( $rel, 'nofollow' );
-
-			if ( 0 === strpos( $href, '//' ) ) {
-				// Protocol-relative URL: compare its host with the site host.
-				$abs_url     = set_url_scheme( $href, (string) wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) );
-				$link_host   = preg_replace( '/^www\./', '', strtolower( (string) wp_parse_url( $abs_url, PHP_URL_HOST ) ) );
-				$is_internal = '' !== $link_host && $link_host === $site_host;
-			} elseif ( 0 === strpos( $href, '/' ) ) {
-				$abs_url     = home_url( $href );
-				$is_internal = true;
-			} elseif ( ! preg_match( '#^[a-z][a-z0-9+.\-]*:#i', $href ) ) {
-				// Relative link without a leading slash (e.g. "contact/"): resolve against the site root.
-				$abs_url     = home_url( '/' . ltrim( $href, '/' ) );
-				$is_internal = true;
-			} else {
-				$abs_url     = $href;
-				$link_host   = strtolower( (string) wp_parse_url( $href, PHP_URL_HOST ) );
-				$link_host   = preg_replace( '/^www\./', '', $link_host );
-				$is_internal = ( '' !== $link_host && $link_host === $site_host );
+			$is_internal = $host === $site_host;
+			if ( $is_internal && ! isset( $targets[ $url ] ) ) {
+				$targets[ $url ] = url_to_postid( $url );
 			}
 
-			$target_id = $is_internal ? url_to_postid( $abs_url ) : 0;
-
 			$links[] = array(
-				'target_post_id' => (int) $target_id,
-				'target_url'     => $abs_url,
+				'target_post_id' => $is_internal ? $targets[ $url ] : 0,
+				'target_url'     => $url,
 				'link_type'      => $is_internal ? 'internal' : 'external',
-				'is_nofollow'    => $nofollow,
+				'is_nofollow'    => false !== stripos( (string) $tags->get_attribute( 'rel' ), 'nofollow' ),
 			);
 		}
 
 		return $links;
+	}
+
+	/**
+	 * Returns the host of an address without "www.".
+	 *
+	 * @param string $url Address.
+	 * @return string
+	 */
+	private static function get_host( $url ) {
+		return (string) preg_replace( '/^www\./', '', strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) );
 	}
 }
