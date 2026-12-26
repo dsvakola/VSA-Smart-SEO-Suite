@@ -1,10 +1,10 @@
 === VSA Smart SEO Suite ===
-Contributors: dsvakola
+Contributors: vsacad
 Tags: seo, schema, sitemap, redirects, indexnow
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.7.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -29,7 +29,7 @@ Every feature is free. There is no paid version, no account and no advertising.
 * **Sitemaps** for posts, pages, products and other content types, categories, tags, images, news and videos. You can open them in the browser and read them as a list.
 * **Schema** in simple forms, without code: article, product, course, event, recipe, job, local business, video and more. The data of WooCommerce products is used automatically.
 * **Redirects** from old addresses to new ones, with import and export as a CSV file. When you change the address of a post, the redirect is made for you.
-* **404 Monitor:** see which missing pages visitors tried to open, and send them to the right page.
+* **404 Monitor:** see which missing pages visitors tried to open, then send them to the right page or mark the address as gone.
 * **Site check:** the dashboard looks for common mistakes that keep a website out of Google and says how to correct them.
 * **Breadcrumbs** as a block or with the shortcode `[vsa_seo_breadcrumbs]`.
 * **Image SEO:** images without alt text get one from the title of the page. Your posts and your media library stay as they are.
@@ -109,6 +109,12 @@ Only if you want that. Tick "Remove All Data" under General Settings before you 
 
 == Changelog ==
 
+= 1.7.1 =
+* New: select several entries of the 404 Monitor and delete them together.
+* New: the button "Gone (410)" in the 404 Monitor tells search engines that a page was deleted for good.
+* New: the 404 Monitor leaves out more addresses that only bots try, such as /webshell. If you want to see them, switch off "Addresses Tried by Bots" in the General Settings.
+* Change: when several visitors come right after an update of the plugin, its data is brought up to date only once.
+
 = 1.7.0 =
 Security:
 
@@ -177,6 +183,9 @@ Redirects, import and other modules:
 Older versions are listed in the file changelog.txt.
 
 == Upgrade Notice ==
+
+= 1.7.1 =
+Makes it easier to tidy up the 404 Monitor, and updates are safer on slow servers.
 
 = 1.7.0 =
 Closes two security gaps and makes all screens easier to understand. Please update.

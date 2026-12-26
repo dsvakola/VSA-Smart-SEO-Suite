@@ -3,7 +3,7 @@
 
 	const LONG_OPEN = 'This page has been open for a long time. Copy what you have not saved yet, reload the page and try again.';
 	const NOT_JSON = 'Your server returned a web page instead of data. A firewall or another plugin may be interfering. Please try again in a few minutes.';
-	const PROPERTIES = ['checked', 'disabled', 'selected', 'hidden', 'open'];
+	const PROPERTIES = ['checked', 'indeterminate', 'disabled', 'selected', 'hidden', 'open'];
 
 	/**
 	 * Builds an element: el('a', { href: url, onClick: fn }, 'Text'). Children can be a text, a number, a node or

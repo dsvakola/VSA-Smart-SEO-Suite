@@ -133,19 +133,19 @@ final class Log404Repository {
 	}
 
 	/**
-	 * Deletes a single 404 log entry by ID.
+	 * Deletes one or more entries.
 	 *
-	 * @param int $id Row ID.
-	 * @return bool
+	 * @param array<int, int> $ids Row IDs.
+	 * @return int Number of deleted entries.
 	 */
-	public static function delete( $id ) {
+	public static function delete( array $ids ) {
 		global $wpdb;
-		$id = absint( $id );
-		if ( ! $id ) {
-			return false;
+		if ( ! $ids ) {
+			return 0;
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		return false !== $wpdb->delete( self::table(), array( 'id' => $id ), array( '%d' ) );
+		$in = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- The list holds placeholders only, one for each ID.
+		return (int) $wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE id IN ($in)", array_merge( array( self::table() ), $ids ) ) );
 	}
 
 	/**

@@ -3,7 +3,7 @@
  * Plugin Name:       VSA Smart SEO Suite
  * Plugin URI:        https://github.com/dsvakola/VSA-Smart-SEO-Suite
  * Description:       Helps people find your website: titles and descriptions for Google, sitemaps, rich results, social previews, an SEO score while you write, redirects, visitor statistics and more. All features are free.
- * Version:           1.7.0
+ * Version:           1.7.1
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Prof. Dattaraj S. Vidyasagar, Prof. Yash D. Vidyasagar
@@ -17,7 +17,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'VSA_SEO_VERSION', '1.7.0' );
+define( 'VSA_SEO_VERSION', '1.7.1' );
 define( 'VSA_SEO_DB_VERSION', '1.1.0' );
 define( 'VSA_SEO_MIN_PHP', '7.4' );
 define( 'VSA_SEO_MIN_WP', '6.2' );

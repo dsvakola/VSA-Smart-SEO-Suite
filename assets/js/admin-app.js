@@ -38,6 +38,7 @@
 		redirectForm: Object.assign({}, NEW_REDIRECT),
 		csvImportText: '',
 		logs404Data: { items: [], total: 0, page: 1, pages: 1, loaded: false, search: '', orderby: 'last_seen' },
+		selected404: [],
 		quickRedirect: null,
 		wizardStep: 1,
 		importDetect: null,
@@ -823,6 +824,7 @@
 					textField('general', 'sitemap_items_per_page', 'Addresses per Sitemap', { type: 'number', help: '100 to 5000. The default of 1000 suits almost every site.' }),
 					checkboxField('general', 'redirect_auto_post_slug', 'Changed Addresses', 'When the address of a published post changes, send visitors from the old address to the new one.'),
 					checkboxField('general', 'monitor_404_ignore_assets', 'Missing Files', 'Do not list missing images, styles and scripts in the 404 Monitor.'),
+					checkboxField('general', 'monitor_404_ignore_bots', 'Addresses Tried by Bots', 'Do not list addresses that only bots try, such as /wp-login.php, /.env or /webshell. They are no broken links.'),
 					textField('general', 'monitor_404_retention_days', 'Keep 404 Entries (Days)', { type: 'number', help: 'Older entries are deleted once a day.' }),
 					textField('general', 'monitor_404_max_rows', 'Most 404 Entries', { type: 'number', help: 'Keeps the database small. The oldest entries are deleted first.' })
 				]),
@@ -2180,6 +2182,8 @@
 				await load404Logs();
 				return;
 			}
+			const shown = state.logs404Data.items.map(function (item) { return Number(item.id); });
+			state.selected404 = state.selected404.filter(function (id) { return shown.indexOf(id) !== -1; });
 			render();
 		} catch (err) {
 			showNotice(err.message, true);
@@ -2428,10 +2432,29 @@
 		const list = state.logs404Data;
 		const quick = state.quickRedirect;
 		const search = function () { list.page = 1; load404Logs(); };
+		const count = state.selected404.length;
+		const deleteEntries = function (ids) {
+			return runAndReport(async function () {
+				const res = await apiDelete('404-logs?id=' + ids.join(','));
+				load404Logs();
+				return res;
+			});
+		};
 
 		const rows = list.items.length
 			? list.items.map(function (item) {
+				const id = Number(item.id);
 				return h('tr', null, [
+					h('td', null, h('input', {
+						type: 'checkbox',
+						id: 'vsa-404-' + id,
+						'aria-label': 'Select ' + item.url,
+						checked: state.selected404.indexOf(id) !== -1,
+						onChange: function (e) {
+							state.selected404 = e.target.checked ? state.selected404.concat(id) : state.selected404.filter(function (other) { return other !== id; });
+							render();
+						}
+					})),
 					h('td', null, h('code', null, item.url)),
 					h('td', null, fmtNum(item.hits)),
 					h('td', null, localTime(item.last_seen)),
@@ -2441,33 +2464,39 @@
 							type: 'button',
 							className: 'button button-primary button-small',
 							onClick: function () {
-								state.quickRedirect = { log_404_id: Number(item.id), source_url: item.url, destination_url: '' };
+								state.quickRedirect = { log_404_id: id, source_url: item.url, destination_url: '' };
 								window.scrollTo({ top: 0, behavior: 'smooth' });
 								render();
 							}
 						}, 'Redirect'),
+						state.modules.redirections ? h('button', {
+							type: 'button',
+							className: 'button button-secondary button-small',
+							title: 'Tells search engines that this page was deleted for good, so that they stop asking for it.',
+							onClick: function () {
+								runAndReport(async function () {
+									await apiPost('redirects', Object.assign({}, NEW_REDIRECT, { source_url: item.url, status_code: 410, log_404_id: id }));
+									state.redirectsData.loaded = false;
+									load404Logs();
+									return { message: 'Search engines are now told that ' + item.url + ' was deleted for good. To undo this, delete the entry in the Redirections tab.' };
+								});
+							}
+						}, 'Gone (410)') : null,
 						h('button', {
 							type: 'button',
 							className: 'button button-link-delete button-small',
-							onClick: async function () {
-								try {
-									await apiDelete('404-logs?id=' + item.id);
-									load404Logs();
-								} catch (err) {
-									showNotice(err.message, true);
-								}
-							}
+							onClick: function () { deleteEntries([id]); }
 						}, 'Delete')
 					]))
 				]);
 			})
-			: [h('tr', null, [h('td', { colSpan: 5 }, list.search ? 'No entry matches this search.' : 'Nothing here yet. That is good news: nobody has opened a missing page.')])];
+			: [h('tr', null, [h('td', { colSpan: 6 }, list.search ? 'No entry matches this search.' : 'Nothing here yet. That is good news: nobody has opened a missing page.')])];
 
 		return h('section', { className: 'vsa-seo-panel' }, [
 			h('div', { className: 'vsa-seo-panel-header' }, [
 				h('div', null, [
 					h('h2', null, '404 Monitor'),
-					h('p', { className: 'vsa-seo-panel-desc' }, 'Addresses that somebody tried to open but that do not exist. If one of your pages used to be there, or a link has a typing error, press "Redirect". You can ignore the rest: robots often try addresses at random.')
+					h('p', { className: 'vsa-seo-panel-desc' }, 'Addresses that somebody tried to open but that do not exist. If one of your pages used to be there, or a link has a typing error, press "Redirect". If you deleted the page for good and nothing replaces it, press "Gone (410)". You can ignore the rest: robots often try addresses at random.')
 				]),
 				list.items.length ? h('button', {
 					type: 'button',
@@ -2531,7 +2560,32 @@
 					h('option', { value: 'hits', selected: list.orderby === 'hits' }, 'Most visits first')
 				])
 			]),
-			dataTable([['Missing Address', '', true], ['Visits'], ['Last Visit'], ['Came From', '', true], ['Actions']], rows),
+			list.items.length ? h('div', { className: 'vsa-seo-button-row vsa-seo-select-bar' }, [
+				h('label', null, [
+					h('input', {
+						type: 'checkbox',
+						id: 'vsa-404-all',
+						checked: count === list.items.length,
+						indeterminate: count > 0 && count < list.items.length,
+						onChange: function (e) {
+							state.selected404 = e.target.checked ? list.items.map(function (item) { return Number(item.id); }) : [];
+							render();
+						}
+					}),
+					'Select all on this page'
+				]),
+				h('button', {
+					type: 'button',
+					className: 'button button-secondary',
+					disabled: !count,
+					onClick: function () {
+						if (window.confirm(count === 1 ? 'Delete the selected entry?' : 'Delete the ' + count + ' selected entries?')) {
+							deleteEntries(state.selected404);
+						}
+					}
+				}, count ? 'Delete Selected (' + count + ')' : 'Delete Selected')
+			]) : null,
+			dataTable([['Select'], ['Missing Address', '', true], ['Visits'], ['Last Visit'], ['Came From', '', true], ['Actions']], rows),
 			pager(list, function (to) { list.page = to; load404Logs(); })
 		]);
 	}

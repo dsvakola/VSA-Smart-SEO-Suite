@@ -91,7 +91,7 @@ final class StatisticsModule implements ModuleInterface {
 		if ( '' === $ua || strlen( $ua ) < 20 ) {
 			return true;
 		}
-		return (bool) preg_match( '/bot|crawl|spider|slurp|mediapartners|facebookexternalhit|embedly|preview|headless|phantom|puppeteer|playwright|selenium|lighthouse|pagespeed|gtmetrix|pingdom|uptime|monitor|curl|wget|python|java\/|go-http|okhttp|axios|node-fetch|scrapy|httpclient|semrush|ahrefs|mj12|dotbot|petalbot|bytespider|gptbot|ccbot|claudebot|perplexity|amazonbot|applebot|yandex|baidu|sogou|exabot|seznam|qwant/i', $ua );
+		return (bool) preg_match( '/bot|crawl|spider|slurp|mediapartners|facebookexternalhit|embedly|preview|headless|phantom|puppeteer|playwright|selenium|lighthouse|pagespeed|gtmetrix|pingdom|uptime|monitor|curl|wget|python|java\/|go-http|okhttp|axios|node-fetch|scrapy|httpclient|semrush|ahrefs|mj12|perplexity|yandex|baidu|sogou|seznam|qwant/i', $ua );
 	}
 
 	/**

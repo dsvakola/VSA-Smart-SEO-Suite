@@ -131,6 +131,7 @@ final class Settings {
 			'sitemap_include_images'     => true,
 			'redirect_auto_post_slug'    => true,
 			'monitor_404_ignore_assets'  => true,
+			'monitor_404_ignore_bots'    => true,
 			'monitor_404_retention_days' => 30,
 			'monitor_404_max_rows'       => 1000,
 			'indexnow_key'               => '',
@@ -555,6 +556,7 @@ final class Settings {
 			'sitemap_include_images',
 			'redirect_auto_post_slug',
 			'monitor_404_ignore_assets',
+			'monitor_404_ignore_bots',
 			'indexnow_auto_ping',
 			'delete_data_on_uninstall',
 		);

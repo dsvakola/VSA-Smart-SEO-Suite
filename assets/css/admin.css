@@ -416,6 +416,11 @@
 	gap: 8px;
 }
 
+.vsa-seo-select-bar {
+	gap: 14px;
+	margin: 0 0 12px 12px;
+}
+
 .vsa-seo-checks {
 	margin: 0;
 	display: grid;
